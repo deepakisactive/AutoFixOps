@@ -7,8 +7,8 @@ class RepoConfigCreate(BaseModel):
     repository: str = Field(..., description="GitHub repository in owner/repo format")
     default_branch: str = Field("main", description="Default target branch")
     github_token: str = Field(..., min_length=1, description="GitHub PAT with repo & workflow scope")
+    gemini_api_key: str = Field(..., min_length=1, description="Your Google Gemini API key")
     webhook_secret: str | None = Field(None, description="Optional webhook secret (auto-generated if omitted)")
-    gemini_api_key: str | None = Field(None, description="Optional Gemini API key (uses server default if omitted)")
 
 
 class RepoConfigRead(BaseModel):

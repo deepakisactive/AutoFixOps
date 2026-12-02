@@ -165,13 +165,25 @@ class TestGitHubWebhooks:
 
     @pytest.mark.asyncio
     async def test_multi_repo_onboarding_and_per_repo_webhook_secret(self, client):
-        # Connect a third-party user's repository
+        # Missing gemini_api_key must be rejected (422) so visitors don't burn host key
+        no_key_resp = client.post(
+            "/api/v1/repos/",
+            json={
+                "repository": "alice/demo-app",
+                "default_branch": "main",
+                "github_token": "ghp_alice_secret_token",
+            },
+        )
+        assert no_key_resp.status_code == 422
+
+        # Connect a third-party user's repository with their own Gemini key
         create_resp = client.post(
             "/api/v1/repos/",
             json={
                 "repository": "alice/demo-app",
                 "default_branch": "main",
                 "github_token": "ghp_alice_secret_token",
+                "gemini_api_key": "alice_gemini_api_key",
                 "webhook_secret": "alice_wh_secret",
             },
         )
@@ -180,6 +192,7 @@ class TestGitHubWebhooks:
         assert repo_data["repository"] == "alice/demo-app"
         assert repo_data["webhook_secret"] == "alice_wh_secret"
         assert repo_data["has_github_token"] is True
+        assert repo_data["has_gemini_api_key"] is True
 
         # List endpoint must mask raw secrets
         list_resp = client.get("/api/v1/repos/")

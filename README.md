@@ -21,17 +21,11 @@ AutoFixOps eliminates manual CI/CD failure triage. Whenever a GitHub Actions wor
 
 ---
 
-## Use AutoFixOps on Your Own Repository
+## Web Console Sections
 
-Anyone can connect their own GitHub repository directly from the live console:
-
-1. Open **http://52.91.177.18/** and go to **Webhook Setup**.
-2. Enter your repository (`owner/repo`), default branch, and GitHub Personal Access Token (`repo` + `workflow` scope), then click **Connect Repository**. *(You can also provide your own Gemini API key or use the platform default.)*
-3. Copy the generated **Webhook Secret** and add a webhook in your GitHub repository (**Settings → Webhooks → Add webhook**):
-   - **Payload URL:** `http://52.91.177.18/api/v1/webhooks/github`
-   - **Content type:** `application/json`
-   - **Events:** **Workflow runs**
-4. Trigger any CI run — failures will appear automatically in **Incidents** and **Live Tracker**.
+- **🚀 Live Demo**: Zero-input webhook monitor showcasing live autonomous remediation on the demo repository.
+- **🔧 Run on Your Repo**: Public self-service onboarding where anyone can connect their own GitHub repository using their own **GitHub Personal Access Token** and **Google Gemini API Key** (`http://52.91.177.18/api/v1/webhooks/github`).
+- **📖 About**: Interactive project overview explaining each section, the 9-step LangGraph workflow, safety guarantees, and stack.
 
 ---
 
@@ -70,7 +64,7 @@ graph TD
 | **Orchestration** | LangGraph | 9-step stateful remediation graph with `MemorySaver` checkpoints |
 | **Task Queue** | Celery + Redis | Asynchronous background execution of remediation workflows |
 | **Database** | PostgreSQL + SQLAlchemy | Persistent incidents, evidence, analyses, actions, learning patterns, and repo configs |
-| **Web Console** | Streamlit | Multi-page production UI (`Overview`, `Incidents`, `Live Tracker`, `Webhook Setup`) |
+| **Web Console** | Streamlit | 3-page production UI (`Live Demo`, `Run on Your Repo`, `About`) |
 | **CI Integration** | PyGithub + GitHub Actions | Log extraction, branch isolation, commits, PR creation, and live CI verification |
 
 ---
@@ -80,7 +74,7 @@ graph TD
 ```text
 AutoFixOps/
 ├── backend/       # FastAPI API, Gemini & GitHub services, LangGraph workflow, Celery worker, tests
-├── frontend/      # Production Streamlit web console
+├── frontend/      # 3-page Streamlit web console
 ├── deploy/        # Infrastructure & reverse-proxy configuration
 ├── migrations/    # Alembic database migrations
 └── docs/          # State definitions & workflow diagram

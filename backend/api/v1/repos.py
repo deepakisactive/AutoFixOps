@@ -42,14 +42,15 @@ async def connect_repository(
     secret = (payload.webhook_secret or "").strip() or (
         existing.webhook_secret if existing and existing.webhook_secret else secrets.token_hex(24)
     )
-    gemini_key = (payload.gemini_api_key or "").strip() or None
+    gemini_key = payload.gemini_api_key.strip()
+    if not gemini_key:
+        raise HTTPException(status_code=400, detail="Your Gemini API key is required.")
 
     if existing:
         existing.default_branch = payload.default_branch.strip() or "main"
         existing.github_token = payload.github_token.strip()
         existing.webhook_secret = secret
-        if gemini_key is not None:
-            existing.gemini_api_key = gemini_key
+        existing.gemini_api_key = gemini_key
         existing.is_active = True
         db.add(existing)
         await db.commit()
