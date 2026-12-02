@@ -227,3 +227,36 @@ class TestGitHubWebhooks:
         # Disconnect repo cleanly
         del_resp = client.delete(f"/api/v1/repos/{repo_data['id']}")
         assert del_resp.status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_incident_details_and_external_sync_guard(self, client):
+        # Create an incident and verify /details returns analyses, actions, validations, and fix_branch
+        resp = client.post(
+            "/api/v1/incidents/",
+            json={
+                "repository": "deepakisactive/Test-AutoFixOps",
+                "branch": "main",
+                "pipeline_id": "333222111",
+            },
+        )
+        assert resp.status_code == 201
+        inc_id = resp.json()["id"]
+
+        details = client.get(f"/api/v1/incidents/{inc_id}/details")
+        assert details.status_code == 200
+        d = details.json()
+        assert d["incident"]["id"] == inc_id
+        assert d["fix_branch"] == f"autofixops/fix-{inc_id[:8]}"
+        assert isinstance(d["analyses"], list)
+        assert isinstance(d["actions"], list)
+        assert isinstance(d["validations"], list)
+
+        # Unregistered external repo sync must be blocked when GITHUB_REPO is set
+        with patch("backend.api.v1.webhooks.settings") as mock_settings:
+            mock_settings.GITHUB_REPO = "deepakisactive/Test-AutoFixOps"
+            blocked = client.post(
+                "/api/v1/webhooks/github/sync",
+                params={"repository": "stranger/unregistered-repo", "branch": "main"},
+            )
+            assert blocked.status_code == 400
+            assert "connected first" in blocked.json()["detail"]

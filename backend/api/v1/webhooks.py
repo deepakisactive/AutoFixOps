@@ -141,6 +141,12 @@ async def sync_latest_failed_run(
         raise HTTPException(status_code=400, detail="No repository provided or configured")
 
     repo_cfg = await get_repo_config(db, target_repo)
+    if settings.GITHUB_REPO and target_repo != settings.GITHUB_REPO:
+        if not repo_cfg or not repo_cfg.github_token or not repo_cfg.gemini_api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="Public repositories must be connected first with their own GitHub Token and Gemini API Key.",
+            )
     gh_token = repo_cfg.github_token if repo_cfg else None
 
     try:

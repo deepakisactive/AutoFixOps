@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.core.dependencies import get_db, get_current_active_user, RoleChecker
 from backend.core.config import settings
 from backend.schemas.incident import IncidentCreate, IncidentRead, IncidentUpdate
 from backend.models.incident import Incident
 from backend.models.evidence import Evidence
+from backend.models.analysis import Analysis
+from backend.models.action import Action
+from backend.models.validation import Validation
 from backend.database.repository import BaseRepository
 from backend.models.user import User
 from backend.services.github import github_service
@@ -85,6 +89,58 @@ async def get_incident(
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     return incident
+
+
+@router.get("/{incident_id}/details")
+async def get_incident_details(
+    incident_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return full incident metadata along with persisted AI analyses, actions, and CI validations."""
+    incident = await incident_repo.get(db, incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    analyses_res = await db.execute(select(Analysis).where(Analysis.incident_id == incident_id))
+    actions_res = await db.execute(select(Action).where(Action.incident_id == incident_id))
+    vals_res = await db.execute(select(Validation).where(Validation.incident_id == incident_id))
+
+    return {
+        "incident": IncidentRead.model_validate(incident),
+        "fix_branch": f"autofixops/fix-{str(incident.id)[:8]}",
+        "analyses": [
+            {
+                "id": str(a.id),
+                "failure_type": a.failure_type,
+                "root_cause": a.root_cause,
+                "confidence": a.confidence,
+                "recommendation": a.recommendation,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a in analyses_res.scalars().all()
+        ],
+        "actions": [
+            {
+                "id": str(act.id),
+                "action_type": act.action_type,
+                "payload": act.payload,
+                "status": act.status,
+                "executed_at": act.executed_at.isoformat() if act.executed_at else None,
+            }
+            for act in actions_res.scalars().all()
+        ],
+        "validations": [
+            {
+                "id": str(v.id),
+                "build_passed": v.build_passed,
+                "tests_passed": v.tests_passed,
+                "security_passed": v.security_passed,
+                "deployment_passed": v.deployment_passed,
+                "created_at": v.created_at.isoformat() if v.created_at else None,
+            }
+            for v in vals_res.scalars().all()
+        ],
+    }
 
 
 @router.post("/{incident_id}/retry", response_model=IncidentRead)

@@ -1,9 +1,9 @@
 """
 AutoFixOps — Production Web Console
-3 clean pages:
-  1. Live Demo        — Automated webhook monitoring for the demo repository (zero input required)
-  2. Run on Your Repo — Public onboarding (requires user's GitHub Token + Gemini API Key)
-  3. About            — Project overview, section guide, 9-step pipeline, and safety architecture
+3 focused pages:
+  1. Live Demo        — Automated webhook monitoring for the demo repo (zero input required)
+  2. Run on Your Repo — Public self-service (requires user's GitHub Token + Gemini API Key)
+  3. About            — Project overview, comparison, 9-step pipeline, and safety guarantees
 """
 
 import os
@@ -18,10 +18,11 @@ from datetime import datetime
 API_BASE = os.environ.get("BACKEND_API_URL", "http://localhost:8000")
 DEMO_REPO = os.environ.get("GITHUB_REPO", "deepakisactive/Test-AutoFixOps")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
 API_TIMEOUT = 20
 
 # ─────────────────────────────────────────────
-# Page Setup & Clean Styling
+# Page Setup & Styling
 # ─────────────────────────────────────────────
 st.set_page_config(
     page_title="AutoFixOps — Autonomous CI/CD Remediation",
@@ -32,10 +33,10 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .block-container { padding-top: 1.4rem; padding-bottom: 2rem; max-width: 1220px; }
+    .block-container { padding-top: 1.4rem; padding-bottom: 2rem; max-width: 1240px; }
     .brand-title { font-size: 1.55rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em; margin-bottom: 0; }
     .brand-sub { font-size: 0.82rem; color: #64748B; margin-bottom: 1rem; }
-    .page-header { font-size: 1.8rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
+    .page-header { font-size: 1.85rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
     .page-sub { font-size: 0.95rem; color: #64748B; margin-bottom: 1.25rem; }
 
     .badge {
@@ -62,7 +63,8 @@ st.markdown("""
 def _init_session():
     defaults = {
         "page": "demo",
-        "tracked_incident_id": None,
+        "demo_tracked_id": None,
+        "public_tracked_id": None,
         "last_connected_repo": None,
     }
     for k, v in defaults.items():
@@ -74,7 +76,7 @@ _init_session()
 
 
 # ─────────────────────────────────────────────
-# API Helpers
+# Helpers
 # ─────────────────────────────────────────────
 def _safe_json(r: httpx.Response):
     try:
@@ -115,8 +117,25 @@ def api_delete(path: str) -> tuple[int, dict | None]:
         return -3, {"detail": str(e)}
 
 
+def _get_webhook_url() -> str:
+    """Resolve live webhook URL dynamically from request Host header or env."""
+    if PUBLIC_BASE_URL:
+        return f"{PUBLIC_BASE_URL.rstrip('/')}/api/v1/webhooks/github"
+    try:
+        host = st.context.headers.get("host", "")
+        if host:
+            # Local Streamlit dev server listens on 8501 while FastAPI listens on 8000
+            if host.endswith(":8501"):
+                host = host.replace(":8501", ":8000")
+            proto = st.context.headers.get("x-forwarded-proto", "http")
+            return f"{proto}://{host}/api/v1/webhooks/github"
+    except Exception:
+        pass
+    return "http://52.91.177.18/api/v1/webhooks/github"
+
+
 # ─────────────────────────────────────────────
-# Pipeline Metadata & Shared Components
+# Pipeline Metadata & Rich Live Tracker
 # ─────────────────────────────────────────────
 PIPELINE_STEPS = [
     ("📥", "Webhook Ingestion",   "CI failure event received & logged",        "~1s"),
@@ -166,13 +185,21 @@ def _fmt_dt(dt_str: str) -> str:
         return dt_str or "—"
 
 
-def render_live_tracker(incident_id: str, key_prefix: str):
-    """Inline 9-step real-time progress tracker for any incident."""
-    st_code, inc = api_get(f"/api/v1/incidents/{incident_id}")
-    if st_code != 200 or not isinstance(inc, dict):
-        st.warning("Could not load live status for this incident.")
+def render_live_tracker(incident_id: str, session_key: str):
+    """Rich 9-step live tracker displaying real AI diagnosis, actions, branch links, and CI checks."""
+    code, details = api_get(f"/api/v1/incidents/{incident_id}/details")
+    if code != 200 or not isinstance(details, dict):
+        st.warning("Could not load details for this incident.")
         return
 
+    inc = details["incident"]
+    analyses = details.get("analyses", [])
+    actions = details.get("actions", [])
+    validations = details.get("validations", [])
+    fix_branch = details.get("fix_branch", "")
+
+    repo_name = inc.get("repository", "")
+    run_id = inc.get("pipeline_id", "")
     current_status = inc.get("status", "OPEN")
     is_active = current_status not in ("RESOLVED", "ESCALATED")
     is_escalated = current_status == "ESCALATED"
@@ -180,20 +207,30 @@ def render_live_tracker(incident_id: str, key_prefix: str):
     steps_done = STATUS_STEP_MAP.get(current_status, 1)
 
     with st.container(border=True):
-        h1, h2 = st.columns([4, 1])
+        h1, h2 = st.columns([4.5, 1])
         h1.markdown(
-            f"### Live Pipeline: `{inc.get('repository')}` · Run `{inc.get('pipeline_id')}` "
-            f"{_status_badge(current_status)}",
+            f"### Live Tracker · `{repo_name}` · Run `{run_id}` {_status_badge(current_status)}",
             unsafe_allow_html=True,
         )
-        if h2.button("Close", key=f"{key_prefix}_close_{incident_id}", use_container_width=True):
-            st.session_state.tracked_incident_id = None
+        if h2.button("Close", key=f"{session_key}_close_{incident_id}", use_container_width=True):
+            st.session_state[session_key] = None
             st.rerun()
 
+        # Quick GitHub links
+        links = []
+        if repo_name and run_id and str(run_id).isdigit():
+            links.append(f"[View Failed Run #{run_id}](https://github.com/{repo_name}/actions/runs/{run_id})")
+        if repo_name and fix_branch:
+            links.append(f"[Fix Branch `{fix_branch}`](https://github.com/{repo_name}/tree/{fix_branch})")
+        if repo_name:
+            links.append(f"[Pull Requests](https://github.com/{repo_name}/pulls)")
+        if links:
+            st.caption(" · ".join(links))
+
         if is_escalated:
-            st.error("⚠️ Escalated — automated remediation could not safely pass CI.")
+            st.error("⚠️ Escalated — automated remediation could not safely resolve or pass CI.")
         elif is_resolved:
-            st.success("✅ Resolved — fix passed GitHub Actions CI and Pull Request was opened.")
+            st.success("✅ Resolved — patch verified by GitHub Actions CI and Pull Request opened.")
         else:
             st.info("🟢 Running autonomously — refreshing every 3 seconds...")
 
@@ -203,29 +240,68 @@ def render_live_tracker(incident_id: str, key_prefix: str):
             text="Escalated" if is_escalated else f"Stage {steps_done} of {len(PIPELINE_STEPS)} ({int(overall_pct * 100)}%)",
         )
 
-        for idx, (icon, name, desc, est_time) in enumerate(PIPELINE_STEPS):
-            step_num = idx + 1
-            if is_escalated:
-                state_label, state_cls, bar_val = "⚠️ Escalated", "step-fail", 1.0
-            elif step_num < steps_done or (step_num == steps_done and is_resolved):
-                state_label, state_cls, bar_val = "✅ Complete", "step-done", 1.0
-            elif step_num == steps_done:
-                state_label, state_cls, bar_val = f"⏳ Running ({est_time})", "step-active", 0.55
-            else:
-                state_label, state_cls, bar_val = f"⏸ Pending ({est_time})", "step-wait", 0.0
+        # Two clean tabs inside tracker: Pipeline Progress vs AI Diagnosis & Fix
+        tab_steps, tab_diag = st.tabs(["⏱️ 9-Step Pipeline", "🔬 AI Diagnosis, Actions & CI Check"])
 
-            c1, c2, c3, c4 = st.columns([0.5, 4.5, 3, 2])
-            c1.markdown(f"**{icon}**")
-            c2.markdown(f"**{step_num}. {name}** <span class='eta-pill'>{est_time}</span> — {desc}", unsafe_allow_html=True)
-            c3.progress(bar_val)
-            c4.markdown(f'<span class="{state_cls}">{state_label}</span>', unsafe_allow_html=True)
+        with tab_steps:
+            for idx, (icon, name, desc, est_time) in enumerate(PIPELINE_STEPS):
+                step_num = idx + 1
+                if is_escalated:
+                    state_label, state_cls, bar_val = "⚠️ Escalated", "step-fail", 1.0
+                elif step_num < steps_done or (step_num == steps_done and is_resolved):
+                    state_label, state_cls, bar_val = "✅ Complete", "step-done", 1.0
+                elif step_num == steps_done:
+                    state_label, state_cls, bar_val = f"⏳ Running ({est_time})", "step-active", 0.55
+                else:
+                    state_label, state_cls, bar_val = f"⏸ Pending ({est_time})", "step-wait", 0.0
+
+                c1, c2, c3, c4 = st.columns([0.5, 4.5, 3, 2])
+                c1.markdown(f"**{icon}**")
+                c2.markdown(f"**{step_num}. {name}** <span class='eta-pill'>{est_time}</span> — {desc}", unsafe_allow_html=True)
+                c3.progress(bar_val)
+                c4.markdown(f'<span class="{state_cls}">{state_label}</span>', unsafe_allow_html=True)
+
+        with tab_diag:
+            if analyses:
+                latest_a = analyses[-1]
+                st.markdown("**Root-Cause Diagnosis (Gemini AI)**")
+                a1, a2 = st.columns([1.5, 1])
+                a1.markdown(f"- **Category:** `{latest_a['failure_type']}`")
+                a2.markdown(f"- **Confidence:** `{latest_a['confidence']:.0f}%`")
+                st.markdown(f"- **Root Cause:** {latest_a['root_cause']}")
+                st.markdown(f"- **Recommended Fix:** {latest_a['recommendation']}")
+            else:
+                st.caption("AI root-cause diagnosis will appear here once completed.")
+
+            st.divider()
+            st.markdown("**Remediation Actions Executed**")
+            if actions:
+                for act in actions:
+                    st.markdown(f"- `{act['action_type']}` · Status: `{act['status']}` · Target Branch: `{fix_branch}`")
+                    if act.get("payload"):
+                        clean_payload = {k: v for k, v in act["payload"].items() if k != "github_token"}
+                        st.json(clean_payload)
+            else:
+                st.caption("No repository actions executed yet.")
+
+            st.divider()
+            st.markdown("**Post-Fix CI Verification**")
+            if validations:
+                v = validations[-1]
+                vc1, vc2, vc3, vc4 = st.columns(4)
+                vc1.metric("Build", "✅ Passed" if v["build_passed"] else "❌ Failed")
+                vc2.metric("Tests", "✅ Passed" if v["tests_passed"] else "❌ Failed")
+                vc3.metric("Security", "✅ Passed" if v["security_passed"] else "❌ Failed")
+                vc4.metric("CI Ready", "✅ Passed" if v["deployment_passed"] else "❌ Failed")
+            else:
+                st.caption("CI verification results will appear after branch execution.")
 
         if is_active:
             b1, b2, _ = st.columns([1.2, 1.2, 5])
-            if b1.button("🔁 Retry", key=f"{key_prefix}_retry_{incident_id}", use_container_width=True):
+            if b1.button("🔁 Retry", key=f"{session_key}_retry_{incident_id}", use_container_width=True):
                 api_post(f"/api/v1/incidents/{incident_id}/retry")
                 st.rerun()
-            if b2.button("⬆️ Escalate", key=f"{key_prefix}_esc_{incident_id}", use_container_width=True):
+            if b2.button("⬆️ Escalate", key=f"{session_key}_esc_{incident_id}", use_container_width=True):
                 api_post(f"/api/v1/incidents/{incident_id}/escalate")
                 st.rerun()
             time.sleep(3)
@@ -259,7 +335,8 @@ def render_sidebar():
         api_status, api_body = api_get("/health")
         if api_status == 200 and isinstance(api_body, dict):
             st.success("API · Online")
-            st.caption(f"🤖 AI: `{api_body.get('llm_model', GEMINI_MODEL)}`")
+            st.caption(f"🤖 Model: `{api_body.get('llm_model', GEMINI_MODEL)}`")
+            st.caption("🔗 Webhooks: `Ready`")
         else:
             st.error("API · Offline")
 
@@ -270,23 +347,9 @@ def render_sidebar():
 def page_demo():
     st.markdown('<div class="page-header">Live Demo · Automated Webhook Pipeline</div>', unsafe_allow_html=True)
     st.markdown(
-        f'<div class="page-sub">Live webhook feed for <code>{DEMO_REPO}</code>. Every failed GitHub Actions run triggers autonomous remediation automatically — no manual input required.</div>',
+        f'<div class="page-sub">Automatic GitHub webhook monitoring for <a href="https://github.com/{DEMO_REPO}" target="_blank"><code>{DEMO_REPO}</code></a> — zero manual input required.</div>',
         unsafe_allow_html=True,
     )
-
-    h1, h2 = st.columns([3, 1.5])
-    with h2:
-        if st.button("🔄 Sync Latest Failure", type="primary", use_container_width=True):
-            with st.spinner("Checking GitHub Actions…"):
-                s_status, s_body = api_post(f"/api/v1/webhooks/github/sync?repository={DEMO_REPO}&branch=main")
-            if s_status == 202 and isinstance(s_body, dict):
-                if s_body.get("incident_id"):
-                    st.session_state.tracked_incident_id = s_body["incident_id"]
-                    st.rerun()
-                else:
-                    st.info(s_body.get("message", "No new failed runs found."))
-            else:
-                st.error(f"Sync failed (HTTP {s_status})")
 
     status, body = api_get("/api/v1/incidents/", params={"limit": 100})
     all_incidents = body if (status == 200 and isinstance(body, list)) else []
@@ -296,31 +359,58 @@ def page_demo():
     resolved = sum(1 for i in incidents if i.get("status") == "RESOLVED")
     escalated = sum(1 for i in incidents if i.get("status") == "ESCALATED")
     active = total - resolved - escalated
+    rate = f"{int((resolved / total) * 100)}%" if total > 0 else "—"
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Demo Incidents", total)
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Incidents", total)
     c2.metric("Active", active)
     c3.metric("Resolved", resolved)
     c4.metric("Escalated", escalated)
+    c5.metric("Resolution Rate", rate)
 
-    if st.session_state.tracked_incident_id:
+    # Controls bar: Status filter + Sync Latest Failure + Open PRs link
+    fcol, scol, lcol = st.columns([2, 2, 2])
+    status_filter = fcol.selectbox("Filter Status", ["All", "Active", "RESOLVED", "ESCALATED"], key="demo_filter")
+    if scol.button("🔄 Sync Latest Failure", type="primary", use_container_width=True):
+        with st.spinner("Checking GitHub Actions…"):
+            s_code, s_body = api_post(f"/api/v1/webhooks/github/sync?repository={DEMO_REPO}&branch=main")
+        if s_code == 202 and isinstance(s_body, dict) and s_body.get("incident_id"):
+            st.session_state.demo_tracked_id = s_body["incident_id"]
+            st.rerun()
+        else:
+            st.info((s_body or {}).get("message", f"Sync response: {s_code}"))
+    lcol.link_button("📂 View Repo & PRs on GitHub", f"https://github.com/{DEMO_REPO}/pulls", use_container_width=True)
+
+    # Auto-open an active incident if none explicitly closed/selected
+    if not st.session_state.demo_tracked_id:
+        active_list = [i for i in incidents if i.get("status") not in ("RESOLVED", "ESCALATED")]
+        if active_list:
+            st.session_state.demo_tracked_id = active_list[-1]["id"]
+
+    if st.session_state.demo_tracked_id:
         st.divider()
-        render_live_tracker(st.session_state.tracked_incident_id, key_prefix="demo")
+        render_live_tracker(st.session_state.demo_tracked_id, session_key="demo_tracked_id")
 
     st.divider()
-    st.subheader(f"Recent Webhook Incidents (`{DEMO_REPO}`)")
-    if not incidents:
-        st.info("No incidents recorded yet. Push a failing commit or click **Sync Latest Failure** above.")
+    st.subheader("Webhook Incident History")
+    filtered = incidents[::-1]
+    if status_filter == "Active":
+        filtered = [i for i in filtered if i.get("status") not in ("RESOLVED", "ESCALATED")]
+    elif status_filter != "All":
+        filtered = [i for i in filtered if i.get("status") == status_filter]
+
+    if not filtered:
+        st.info("No matching incidents yet. Trigger a CI failure on the demo repo or click **Sync Latest Failure**.")
         return
 
-    for inc in incidents[-10:][::-1]:
+    for inc in filtered[:12]:
         with st.container(border=True):
-            r1, r2, r3, r4 = st.columns([2.5, 2, 2, 1.5])
+            r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5])
             r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
             r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
             r3.caption(_fmt_dt(inc.get("created_at", "")))
-            if r4.button("Track", key=f"demo_trk_{inc['id']}", use_container_width=True):
-                st.session_state.tracked_incident_id = inc["id"]
+            if r4.button("Inspect →", key=f"demo_trk_{inc['id']}", use_container_width=True):
+                st.session_state.demo_tracked_id = inc["id"]
                 st.rerun()
 
 
@@ -328,17 +418,18 @@ def page_demo():
 # Page 2: Run on Your Repo (Public Users — Own Keys Required)
 # ─────────────────────────────────────────────
 def page_public():
+    webhook_url = _get_webhook_url()
     st.markdown('<div class="page-header">Run AutoFixOps on Your Repository</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-sub">Connect your own GitHub repository using your own GitHub Token and Google Gemini API Key. Your credentials stay isolated to your repository.</div>',
+        '<div class="page-sub">Bring your own GitHub Token and Google Gemini API Key so your repositories run completely isolated from the host account.</div>',
         unsafe_allow_html=True,
     )
 
     with st.container(border=True):
-        st.subheader("1. Connect Your Repository & Credentials")
+        st.subheader("1. Connect Your Repository & API Keys")
         with st.form("public_repo_form"):
             c1, c2 = st.columns([3, 1.5])
-            repo_input = c1.text_input("GitHub Repository *", placeholder="your-username/your-repo")
+            repo_input = c1.text_input("GitHub Repository *", placeholder="username/my-python-app")
             branch_input = c2.text_input("Default Branch *", value="main")
 
             c3, c4 = st.columns(2)
@@ -350,18 +441,18 @@ def page_public():
             gemini_key = c4.text_input(
                 "Your Google Gemini API Key *",
                 type="password",
-                placeholder="AIza... (required for your repo)",
+                placeholder="AIza... (required for your repository)",
             )
             wh_secret = st.text_input(
-                "Webhook Secret (Optional — auto-generated if blank)",
+                "Webhook Secret (Optional — auto-generated if left blank)",
                 type="password",
-                placeholder="Leave blank to auto-generate",
+                placeholder="Auto-generated secure secret",
             )
             submitted = st.form_submit_button("🔗 Connect Repository", type="primary")
 
         if submitted:
             if not repo_input.strip() or not gh_token.strip() or not gemini_key.strip():
-                st.error("Repository, GitHub Token, and Your Gemini API Key are all required.")
+                st.error("Repository (`owner/repo`), GitHub Token, and Your Gemini API Key are all required.")
             else:
                 payload = {
                     "repository": repo_input.strip(),
@@ -380,62 +471,101 @@ def page_public():
         if st.session_state.last_connected_repo:
             info = st.session_state.last_connected_repo
             st.info(
-                f"**2. Add this Webhook in GitHub (`{info['repository']}` → Settings → Webhooks → Add webhook):**\n"
-                f"- **Payload URL:** `http://52.91.177.18/api/v1/webhooks/github`\n"
+                f"**2. Add this Webhook in `{info['repository']}` → Settings → Webhooks → Add webhook:**\n"
+                f"- **Payload URL:** `{webhook_url}`\n"
                 f"- **Content type:** `application/json`\n"
                 f"- **Secret:** `{info.get('webhook_secret', '')}`\n"
                 f"- **Events:** **Let me select individual events** → **Workflow runs**"
             )
 
     st.divider()
-    st.subheader("Connected Public Repositories")
+    st.subheader("2. Connected Repositories & Live Incidents")
     r_code, repos = api_get("/api/v1/repos/")
     public_repos = [r for r in (repos or []) if r.get("repository") != DEMO_REPO] if r_code == 200 else []
 
     if not public_repos:
-        st.caption("No external repositories connected yet.")
-    else:
-        for rc in public_repos:
-            with st.container(border=True):
-                c1, c2, c3, c4 = st.columns([3.5, 2.5, 2, 1.5])
-                c1.markdown(f"**{rc['repository']}** (`{rc['default_branch']}`)")
-                c2.caption("GitHub Token: ✓ · Gemini Key: ✓ · Webhook: ✓")
-                if c3.button("🔄 Sync Latest Failure", key=f"pub_sync_{rc['id']}", use_container_width=True):
+        st.caption("No external repositories connected yet. Register one above to get your webhook secret.")
+        return
+
+    for rc in public_repos:
+        with st.container(border=True):
+            c1, c2, c3, c4 = st.columns([3.5, 2.5, 2, 1.5])
+            c1.markdown(f"**[{rc['repository']}](https://github.com/{rc['repository']})** (`{rc['default_branch']}`)")
+            c2.caption("GitHub Token: ✓ · Your Gemini Key: ✓ · Webhook: ✓")
+            if c3.button("🔄 Sync Latest Failure", key=f"pub_sync_{rc['id']}", use_container_width=True):
+                with st.spinner(f"Syncing {rc['repository']}…"):
                     s_code, s_body = api_post(
                         f"/api/v1/webhooks/github/sync?repository={rc['repository']}&branch={rc['default_branch']}"
                     )
-                    if s_code == 202 and isinstance(s_body, dict) and s_body.get("incident_id"):
-                        st.session_state.tracked_incident_id = s_body["incident_id"]
-                        st.rerun()
-                    else:
-                        st.info((s_body or {}).get("message", "No new failed runs found."))
-                if c4.button("Disconnect", key=f"pub_del_{rc['id']}", use_container_width=True):
-                    d_code, _ = api_delete(f"/api/v1/repos/{rc['id']}")
-                    if d_code == 204:
-                        st.rerun()
+                if s_code == 202 and isinstance(s_body, dict) and s_body.get("incident_id"):
+                    st.session_state.public_tracked_id = s_body["incident_id"]
+                    st.rerun()
+                else:
+                    st.info((s_body or {}).get("message", f"Sync returned HTTP {s_code}"))
+            if c4.button("Disconnect", key=f"pub_del_{rc['id']}", use_container_width=True):
+                d_code, _ = api_delete(f"/api/v1/repos/{rc['id']}")
+                if d_code == 204:
+                    st.rerun()
 
-    if st.session_state.tracked_incident_id:
-        st.divider()
-        render_live_tracker(st.session_state.tracked_incident_id, key_prefix="pub")
+    # Show incidents scoped to connected public repositories
+    repo_names = [r["repository"] for r in public_repos]
+    selected_repo = st.selectbox("Filter Incidents by Repository", repo_names, key="pub_repo_filter")
+
+    inc_code, all_incs = api_get("/api/v1/incidents/", params={"limit": 100})
+    scoped_incs = [i for i in (all_incs or []) if i.get("repository") == selected_repo] if inc_code == 200 else []
+
+    if st.session_state.public_tracked_id:
+        st.write("")
+        render_live_tracker(st.session_state.public_tracked_id, session_key="public_tracked_id")
+
+    if scoped_incs:
+        st.markdown(f"**Recent Incidents for `{selected_repo}`**")
+        for inc in scoped_incs[::-1][:8]:
+            with st.container(border=True):
+                r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5])
+                r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
+                r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
+                r3.caption(_fmt_dt(inc.get("created_at", "")))
+                if r4.button("Inspect →", key=f"pub_trk_{inc['id']}", use_container_width=True):
+                    st.session_state.public_tracked_id = inc["id"]
+                    st.rerun()
+    else:
+        st.caption(f"No incidents recorded yet for `{selected_repo}`. Trigger a CI failure or click **Sync Latest Failure**.")
 
 
 # ─────────────────────────────────────────────
-# Page 3: About & How It Works
+# Page 3: About & Architecture
 # ─────────────────────────────────────────────
 def page_about():
     st.markdown('<div class="page-header">About AutoFixOps</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-sub">Autonomous AI-driven diagnosis, safe branch execution, and live CI verification for GitHub Actions failures.</div>',
+        '<div class="page-sub">Autonomous AI-driven diagnosis, branch-isolated remediation, and live GitHub Actions verification.</div>',
         unsafe_allow_html=True,
     )
 
-    st.markdown(
-        """
-        **AutoFixOps** automates the end-to-end recovery loop when a CI/CD pipeline breaks. Instead of developers manually
-        reading multi-page error logs, diagnosing missing imports or dependencies, patching files, and re-running builds,
-        AutoFixOps handles the entire cycle autonomously and opens a verified Pull Request for human review.
-        """
-    )
+    p1, p2 = st.columns(2)
+    with p1:
+        with st.container(border=True):
+            st.markdown("#### ⏱️ Traditional Manual Triage")
+            st.markdown(
+                """
+                - Engineer stops active work to read long CI logs
+                - Manually reproduces missing imports or dependencies
+                - Pushes speculative fixes and waits 15–45 minutes per failure
+                - High alert fatigue on recurring environment breakages
+                """
+            )
+    with p2:
+        with st.container(border=True):
+            st.markdown("#### 🛡️ AutoFixOps Autonomous Loop")
+            st.markdown(
+                """
+                - Signed GitHub Webhook triggers remediation in <1 second
+                - Gemini AI classifies, diagnoses root cause, and plans minimal patch
+                - Safety validator blocks destructive or test-masking edits
+                - Opens a Pull Request **only after real GitHub Actions CI passes**
+                """
+            )
 
     st.divider()
     st.subheader("How the Sections Work")
@@ -444,19 +574,19 @@ def page_about():
         with st.container(border=True):
             st.markdown("#### 🚀 Live Demo")
             st.markdown(
-                f"Monitors `{DEMO_REPO}` automatically via GitHub Webhooks. Whenever CI fails on `main`, an incident is created "
-                "immediately without any manual input, and you can watch all 9 remediation steps execute live."
+                f"Continuously monitors `{DEMO_REPO}` via GitHub Webhooks with zero manual setup. "
+                "Every CI failure automatically runs through all 9 stages, displaying AI diagnosis, applied patches, and CI verification."
             )
     with s2:
         with st.container(border=True):
             st.markdown("#### 🔧 Run on Your Repo")
             st.markdown(
-                "Lets anyone use AutoFixOps on their own GitHub repository. You enter your repository (`owner/repo`), "
-                "your GitHub Token, and **your own Gemini API key**, then attach the generated webhook URL to your repo."
+                "Multi-tenant onboarding for any developer or team. You supply your own **GitHub Token** and **Gemini API Key** "
+                "— your keys are scoped strictly to your repository and never shared."
             )
 
     st.divider()
-    st.subheader("9-Step Autonomous Remediation Pipeline")
+    st.subheader("9-Step Autonomous Remediation Pipeline (~60–90s)")
     cols = st.columns(3)
     for idx, (icon, name, desc, eta) in enumerate(PIPELINE_STEPS):
         with cols[idx % 3]:
@@ -465,28 +595,28 @@ def page_about():
                 st.caption(desc)
 
     st.divider()
-    st.subheader("Safety Guarantees & Tech Stack")
     g1, g2 = st.columns(2)
     with g1:
-        st.markdown(
-            """
-            **Built-In Guardrails**
-            - **Branch Isolation:** Never commits to `main` — every incident runs on `autofixops/fix-<id>`.
-            - **Pre-Execution Audit:** Blocks destructive operations and test-masking edits.
-            - **Genuine CI Verification:** Marks an incident `RESOLVED` only after GitHub Actions passes on the fix branch.
-            - **Loop Protection:** Ignores webhook events originating from `autofixops/*` branches.
-            """
-        )
+        with st.container(border=True):
+            st.markdown("#### 🔐 Safety & Remediation Capabilities")
+            st.markdown(
+                """
+                - **Branch Isolation:** Every incident runs on `autofixops/fix-<id>` — never touches `main`.
+                - **Loop Prevention:** Ignores webhook events from `autofixops/*` branches.
+                - **Supported Fixes:** `FIX_PYTEST_CONFIG` (`conftest.py`), `ADD_DEPENDENCY` (`requirements.txt`), `UPDATE_FILE`, and `CREATE_PULL_REQUEST`.
+                """
+            )
     with g2:
-        st.markdown(
-            """
-            **Architecture Stack**
-            - **API & Webhooks:** FastAPI + Uvicorn (HMAC-SHA256 verification)
-            - **AI Engine:** Google Gemini (`gemini-3.5-flash-lite`) via LangChain structured output
-            - **Orchestration:** LangGraph stateful workflow + Celery & Redis workers
-            - **Persistence & UI:** PostgreSQL + Streamlit
-            """
-        )
+        with st.container(border=True):
+            st.markdown("#### ⚙️ Architecture Stack")
+            st.markdown(
+                """
+                - **API & Webhooks:** FastAPI + Uvicorn (HMAC-SHA256 verification)
+                - **AI Inference:** Google Gemini (`gemini-3.5-flash-lite`) via LangChain
+                - **Orchestration:** LangGraph stateful workflow + Celery & Redis
+                - **Persistence & UI:** PostgreSQL + Streamlit
+                """
+            )
 
 
 # ─────────────────────────────────────────────
