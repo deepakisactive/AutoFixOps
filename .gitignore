@@ -27,9 +27,12 @@ htmlcov/
 .vscode/
 .idea/
 
-# Scratch & Archive Artifacts
+# Scratch, Academic & Archive Artifacts (kept locally, excluded from app repo)
 *.zip
-paper/test/
+*.pptx
+AutoFixOps_Research_Paper.pdf
+create_presentation.py
+paper/
 
 # Project Documentation & Phase details
 PRD.md
