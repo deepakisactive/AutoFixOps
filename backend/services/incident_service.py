@@ -1,6 +1,6 @@
 """
 Shared incident creation, GitHub evidence collection, deduplication, and dispatch helpers.
-Used by both REST incident endpoints and the GitHub webhook receiver.
+Supports per-repository GitHub tokens from RepositoryConfig as well as global defaults.
 """
 
 import logging
@@ -10,14 +10,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.evidence import Evidence
 from backend.models.incident import Incident
+from backend.models.repo_config import RepositoryConfig
 from backend.services.github import github_service
 import backend.workers.worker as worker_module
 
 logger = logging.getLogger(__name__)
 
 
+async def get_repo_config(db: AsyncSession, repository: str) -> RepositoryConfig | None:
+    """Return active RepositoryConfig for a given owner/repo, if registered."""
+    if not repository or not isinstance(repository, str):
+        return None
+    result = await db.execute(
+        select(RepositoryConfig).where(
+            RepositoryConfig.repository == repository,
+            RepositoryConfig.is_active == True,
+        )
+    )
+    return result.scalars().first()
+
+
 def resolve_pipeline_id(
-    repository: str, branch: str, pipeline_id: str | None
+    repository: str,
+    branch: str,
+    pipeline_id: str | None,
+    github_token: str | None = None,
 ) -> str:
     """
     Use the caller-supplied pipeline_id if explicit; otherwise auto-detect
@@ -29,7 +46,8 @@ def resolve_pipeline_id(
 
     if repository:
         try:
-            latest = github_service.get_latest_failed_run(repository, branch=branch)
+            kwargs = {"token": github_token} if github_token else {}
+            latest = github_service.get_latest_failed_run(repository, branch=branch, **kwargs)
             if latest and latest.get("id"):
                 return str(latest["id"])
         except Exception as e:
@@ -44,6 +62,7 @@ def collect_evidence(
     pipeline_id: str,
     severity: str,
     extra_context: str = "",
+    github_token: str | None = None,
 ) -> str:
     """Gather failure context and CI logs from GitHub Actions."""
     evidence = (
@@ -54,15 +73,16 @@ def collect_evidence(
         evidence += f"{extra_context.rstrip()}\n"
 
     try:
+        kwargs = {"token": github_token} if github_token else {}
         if pipeline_id and pipeline_id.isdigit():
-            logs = github_service.get_workflow_logs(repository, int(pipeline_id))
+            logs = github_service.get_workflow_logs(repository, int(pipeline_id), **kwargs)
             if logs:
                 evidence += f"\n--- Pipeline Logs (Run #{pipeline_id}) ---\n{logs}"
         elif repository:
-            latest = github_service.get_latest_failed_run(repository, branch=branch)
+            latest = github_service.get_latest_failed_run(repository, branch=branch, **kwargs)
             if latest and latest.get("id"):
                 run_id = int(latest["id"])
-                logs = github_service.get_workflow_logs(repository, run_id)
+                logs = github_service.get_workflow_logs(repository, run_id, **kwargs)
                 if logs:
                     evidence += f"\n--- GitHub Actions Failure Logs (Run #{run_id}) ---\n{logs}"
     except Exception as e:
@@ -100,11 +120,13 @@ async def create_and_dispatch_incident(
     """
     Create an Incident in PostgreSQL, collect & persist GitHub CI logs, and
     enqueue the Celery remediation workflow.
-
-    Returns (incident, created_new) where created_new is False when deduplicate=True
-    and an incident for the same (repository, pipeline_id) already existed.
     """
-    resolved_pipeline_id = resolve_pipeline_id(repository, branch, pipeline_id)
+    repo_cfg = await get_repo_config(db, repository)
+    gh_token = repo_cfg.github_token if repo_cfg else None
+
+    resolved_pipeline_id = resolve_pipeline_id(
+        repository, branch, pipeline_id, github_token=gh_token
+    )
 
     if deduplicate and resolved_pipeline_id:
         existing = await find_existing_incident(db, repository, resolved_pipeline_id)
@@ -129,6 +151,7 @@ async def create_and_dispatch_incident(
         pipeline_id=incident.pipeline_id,
         severity=incident.severity,
         extra_context=extra_context,
+        github_token=gh_token,
     )
     try:
         ev_record = Evidence(

@@ -6,6 +6,7 @@ from backend.services.github import github_service
 from backend.services.incident_service import (
     create_and_dispatch_incident,
     find_existing_incident,
+    get_repo_config,
 )
 import hmac
 import hashlib
@@ -19,7 +20,7 @@ router = APIRouter()
 def verify_github_signature(payload_body: bytes, signature: str | None, secret: str | None) -> bool:
     """Verify GitHub webhook signature using HMAC-SHA256."""
     if not secret:
-        logger.warning("GITHUB_WEBHOOK_SECRET not configured, skipping signature verification")
+        logger.warning("No webhook secret configured for this repo, skipping signature verification")
         return True
     if not signature:
         return False
@@ -37,36 +38,44 @@ async def github_webhook(
     x_github_event: str | None = Header(None),
 ):
     """
-    Receive GitHub Actions webhooks, persist an Incident + CI logs in PostgreSQL,
-    and dispatch autonomous remediation automatically.
+    Receive GitHub Actions webhooks for any connected repository, verify signature
+    against the repository's configured webhook secret (or global fallback),
+    persist Incident + CI logs, and dispatch autonomous remediation.
     """
     body = await request.body()
-
-    if not verify_github_signature(body, x_hub_signature_256, settings.GITHUB_WEBHOOK_SECRET):
-        raise HTTPException(status_code=403, detail="Invalid webhook signature")
-
     try:
         payload = json.loads(body.decode("utf-8")) if body else {}
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
+    workflow_run = payload.get("workflow_run") or {}
+    repo_name = (
+        (workflow_run.get("repository") or {}).get("full_name")
+        or (payload.get("repository") or {}).get("full_name")
+        or settings.GITHUB_REPO
+        or ""
+    )
+
+    repo_cfg = await get_repo_config(db, repo_name) if repo_name else None
+    effective_secret = (
+        repo_cfg.webhook_secret
+        if repo_cfg and repo_cfg.webhook_secret
+        else settings.GITHUB_WEBHOOK_SECRET
+    )
+
+    if not verify_github_signature(body, x_hub_signature_256, effective_secret):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+
     if x_github_event == "ping":
         return {"status": "ok", "message": "pong", "zen": payload.get("zen", "")}
 
-    workflow_run = payload.get("workflow_run") or {}
     action = payload.get("action")
     conclusion = (workflow_run.get("conclusion") or "").lower()
 
     if action == "completed" and conclusion == "failure":
-        repo_name = (
-            (workflow_run.get("repository") or {}).get("full_name")
-            or (payload.get("repository") or {}).get("full_name")
-            or settings.GITHUB_REPO
-            or "unknown/repo"
-        )
+        target_repo = repo_name or "unknown/repo"
         branch = workflow_run.get("head_branch") or "main"
 
-        # Prevent recursive incidents triggered by AutoFixOps' own fix branches
         if branch.startswith("autofixops/"):
             logger.info("Ignoring failure on AutoFixOps branch %s", branch)
             return {
@@ -83,7 +92,7 @@ async def github_webhook(
 
         incident, created_new = await create_and_dispatch_incident(
             db=db,
-            repository=repo_name,
+            repository=target_repo,
             branch=branch,
             pipeline_id=run_id,
             severity="high",
@@ -94,7 +103,7 @@ async def github_webhook(
         )
 
         if not created_new:
-            logger.info("Duplicate webhook ignored for %s run %s (incident %s)", repo_name, run_id, incident.id)
+            logger.info("Duplicate webhook ignored for %s run %s (incident %s)", target_repo, run_id, incident.id)
             return {
                 "status": "duplicate",
                 "message": "Incident already exists for this workflow run.",
@@ -104,7 +113,7 @@ async def github_webhook(
                 "pipeline_id": incident.pipeline_id,
             }
 
-        logger.info("Incident created from webhook: %s (%s #%s)", incident.id, repo_name, incident.pipeline_id)
+        logger.info("Incident created from webhook: %s (%s #%s)", incident.id, target_repo, incident.pipeline_id)
         return {
             "status": "accepted",
             "message": "Failure event received, incident created and queued.",
@@ -124,16 +133,20 @@ async def sync_latest_failed_run(
     branch: str | None = Query(None, description="Optional branch filter"),
 ):
     """
-    Auto-detect the latest failed GitHub Actions workflow run for the repository
-    (ignoring autofixops/* branches) and trigger an incident without manual Run ID input.
+    Auto-detect the latest failed GitHub Actions workflow run for any connected
+    or configured repository and trigger remediation without manual Run ID input.
     """
     target_repo = (repository or settings.GITHUB_REPO or "").strip()
     if not target_repo:
-        raise HTTPException(status_code=400, detail="No repository provided or configured in GITHUB_REPO")
+        raise HTTPException(status_code=400, detail="No repository provided or configured")
+
+    repo_cfg = await get_repo_config(db, target_repo)
+    gh_token = repo_cfg.github_token if repo_cfg else None
 
     try:
+        kwargs = {"token": gh_token} if gh_token else {}
         failed_runs = github_service.get_failed_workflow_runs(
-            target_repo, branch=branch or None, limit=5
+            target_repo, branch=branch or None, limit=5, **kwargs
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -146,7 +159,6 @@ async def sync_latest_failed_run(
             "message": f"No failed workflow runs found for {target_repo}" + (f" ({branch})" if branch else ""),
         }
 
-    # Find the most recent failed run that isn't already tracked
     for run in failed_runs:
         run_id = str(run["id"])
         existing = await find_existing_incident(db, target_repo, run_id)

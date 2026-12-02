@@ -133,7 +133,8 @@ async def classify_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: classify — start")
     await _set_db_status(_iid(state), "CLASSIFYING")
     try:
-        res = await asyncio.wait_for(agent_system.classify_failure(state["evidence"]), timeout=120.0)
+        kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
+        res = await asyncio.wait_for(agent_system.classify_failure(state["evidence"], **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: classify — done: {res}")
         return {"classification": res}
     except Exception as e:
@@ -152,7 +153,8 @@ async def rca_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: rca — start")
     await _set_db_status(_iid(state), "ROOT_CAUSE_ANALYSIS")
     try:
-        res = await asyncio.wait_for(agent_system.analyze_root_cause(state["evidence"]), timeout=120.0)
+        kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
+        res = await asyncio.wait_for(agent_system.analyze_root_cause(state["evidence"], **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: rca — done: {res}")
         await _save_analysis_to_db(_iid(state), state.get("classification"), res)
         return {"root_cause": res}
@@ -189,7 +191,8 @@ async def plan_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: plan — start. Root cause: {rc[:200]}")
     await _set_db_status(_iid(state), "REMEDIATING")
     try:
-        res = await asyncio.wait_for(agent_system.plan_remediation(rc), timeout=120.0)
+        kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
+        res = await asyncio.wait_for(agent_system.plan_remediation(rc, **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: plan — done: {res}")
         # Validate that the plan has actions; if not, use fallback
         if not res or not res.actions:
@@ -222,7 +225,8 @@ async def safety_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: safety — start. Plan: {plan_str[:300]}")
     await _set_db_status(_iid(state), "SAFETY_CHECK")
     try:
-        res = await asyncio.wait_for(agent_system.validate_safety(plan_str), timeout=120.0)
+        kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
+        res = await asyncio.wait_for(agent_system.validate_safety(plan_str, **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: safety — done: is_safe={res.is_safe if res else None}, reason={getattr(res, 'reason', '') if res else ''}")
         # If the LLM returned is_safe=False, check ourselves — only truly dangerous actions should block
         if res and not res.is_safe:
@@ -263,6 +267,7 @@ async def execute_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: execute — start. Branch={branch}, Actions count: {len(actions)}: {[a.action_type for a in actions]}")
     await _set_db_status(_iid(state), "EXECUTING")
     try:
+        extra = {"github_token": state["github_token"]} if state.get("github_token") else {}
         res = await asyncio.wait_for(
             agent_system.execute_plan(
                 actions,
@@ -270,6 +275,7 @@ async def execute_node(state: IncidentState):
                 base_branch=base_branch,
                 repository=repo_name,
                 incident_id=_iid(state),
+                **extra,
             ),
             timeout=120.0
         )
@@ -303,11 +309,13 @@ async def validate_node(state: IncidentState):
     try:
         # Give GitHub Actions time to pick up the new push / PR
         await asyncio.sleep(5)
+        extra = {"github_token": state["github_token"]} if state.get("github_token") else {}
         res = await asyncio.wait_for(
             agent_system.validate_resolution(
                 incident_id=state["incident_id"],
                 branch=branch,
                 repository=repo_name,
+                **extra,
             ),
             timeout=180.0
         )
@@ -332,7 +340,8 @@ async def learn_node(state: IncidentState):
     await _set_db_status(_iid(state), "RESOLVED")
     learn_res = None
     try:
-        learn_res = await asyncio.wait_for(agent_system.extract_learning(state["evidence"]), timeout=30.0)
+        kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
+        learn_res = await asyncio.wait_for(agent_system.extract_learning(state["evidence"], **kwargs), timeout=30.0)
         logger.info(f"[{_iid(state)}] NODE: learn — pattern extracted: {learn_res}")
         try:
             from backend.services.learning import learning_service

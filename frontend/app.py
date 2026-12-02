@@ -108,6 +108,16 @@ def api_post(path: str, data: dict | None = None) -> tuple[int, dict | list | No
         return -3, {"detail": str(e)}
 
 
+def api_delete(path: str) -> tuple[int, dict | None]:
+    try:
+        r = httpx.delete(f"{API_BASE}{path}", timeout=API_TIMEOUT)
+        return r.status_code, (_safe_json(r) if r.text else {})
+    except httpx.ConnectError:
+        return -1, {"detail": f"Cannot connect to backend at {API_BASE}"}
+    except Exception as e:
+        return -3, {"detail": str(e)}
+
+
 # ─────────────────────────────────────────────
 # Pipeline Metadata & Formatting
 # ─────────────────────────────────────────────
@@ -445,54 +455,101 @@ def page_tracker():
 
 
 # ─────────────────────────────────────────────
-# Page 4: Webhook Setup
+# Page 4: Connect Repository & Webhook Setup
 # ─────────────────────────────────────────────
 def page_webhooks():
-    st.markdown('<div class="page-header">Webhook Setup</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-header">Connect Repository</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-sub">Connect any GitHub repository so failed CI runs trigger autonomous remediation automatically.</div>',
+        '<div class="page-sub">Onboard any GitHub repository with its own token and webhook secret to enable autonomous CI/CD remediation.</div>',
         unsafe_allow_html=True,
     )
 
     with st.container(border=True):
-        st.subheader("1. Configure GitHub Repository Webhook")
-        st.markdown(
-            """
-            In your GitHub repository, go to **Settings → Webhooks → Add webhook**:
-            - **Payload URL**: `http://<your-server-host>/api/v1/webhooks/github`
-            - **Content type**: `application/json`
-            - **Secret**: matches `GITHUB_WEBHOOK_SECRET` on your server
-            - **Events**: select **Let me select individual events** → check **Workflow runs**
-            """
-        )
+        st.subheader("1. Register Your Repository")
+        with st.form("connect_repo_form"):
+            c1, c2 = st.columns([3, 1.5])
+            repo_input = c1.text_input("GitHub Repository *", placeholder="owner/repo")
+            branch_input = c2.text_input("Default Branch", value="main")
 
-    with st.container(border=True):
-        st.subheader("2. On-Demand Repository Sync")
-        st.caption("Sync the latest failed GitHub Actions run from any accessible repository without waiting for a new push.")
-        c1, c2, c3 = st.columns([3, 2, 2])
-        sync_repo = c1.text_input("Repository", value=DEFAULT_REPO, placeholder="owner/repo")
-        sync_branch = c2.text_input("Branch", value="main", placeholder="main")
-        c3.write("")
-        c3.write("")
-        if c3.button("🔄 Sync Latest Failure", type="primary", use_container_width=True):
-            if not sync_repo.strip():
-                st.error("Enter a repository (e.g. owner/repo).")
+            c3, c4 = st.columns(2)
+            gh_token_input = c3.text_input(
+                "GitHub Personal Access Token *",
+                type="password",
+                placeholder="ghp_... (repo + workflow permissions)",
+            )
+            gemini_key_input = c4.text_input(
+                "Gemini API Key (Optional)",
+                type="password",
+                placeholder="Leave blank to use platform default AI",
+            )
+            wh_secret_input = st.text_input(
+                "Webhook Secret (Optional — auto-generated if blank)",
+                type="password",
+                placeholder="Leave blank to auto-generate a secure secret",
+            )
+            submitted = st.form_submit_button("🔗 Connect Repository", type="primary")
+
+        if submitted:
+            if not repo_input.strip() or not gh_token_input.strip():
+                st.error("Repository (`owner/repo`) and GitHub Token are required.")
             else:
-                with st.spinner("Checking GitHub Actions…"):
-                    s_status, s_body = api_post(
-                        f"/api/v1/webhooks/github/sync?repository={sync_repo.strip()}&branch={sync_branch.strip()}"
-                    )
-                if s_status == 202 and isinstance(s_body, dict):
-                    inc_id = s_body.get("incident_id")
-                    if s_body.get("status") == "accepted" and inc_id:
-                        st.session_state.current_incident_id = inc_id
-                        st.session_state.page = "tracker"
-                        st.rerun()
-                    else:
-                        st.info(s_body.get("message", "No new failed runs found."))
+                payload = {
+                    "repository": repo_input.strip(),
+                    "default_branch": branch_input.strip() or "main",
+                    "github_token": gh_token_input.strip(),
+                    "webhook_secret": wh_secret_input.strip() or None,
+                    "gemini_api_key": gemini_key_input.strip() or None,
+                }
+                status, body = api_post("/api/v1/repos/", data=payload)
+                if status == 201 and isinstance(body, dict):
+                    st.success(f"✅ Connected `{body['repository']}`!")
+                    st.session_state["last_connected_repo"] = body
                 else:
-                    detail = (s_body or {}).get("detail", "Unknown error")
-                    st.error(f"Sync failed (HTTP {s_status}): {detail}")
+                    detail = (body or {}).get("detail", "Unknown error")
+                    st.error(f"Failed to connect repository (HTTP {status}): {detail}")
+
+        if st.session_state.get("last_connected_repo"):
+            info = st.session_state["last_connected_repo"]
+            st.info(
+                f"**2. Add this Webhook in `{info['repository']}` → Settings → Webhooks → Add webhook:**\n"
+                f"- **Payload URL:** `http://52.91.177.18/api/v1/webhooks/github`\n"
+                f"- **Content type:** `application/json`\n"
+                f"- **Secret:** `{info.get('webhook_secret', '')}`\n"
+                f"- **Events:** **Let me select individual events** → **Workflow runs**"
+            )
+
+    st.divider()
+    st.subheader("Connected Repositories")
+    r_status, repos = api_get("/api/v1/repos/")
+    if r_status == 200 and isinstance(repos, list) and repos:
+        for rc in repos:
+            with st.container(border=True):
+                c1, c2, c3, c4 = st.columns([3.5, 2.5, 1.8, 1.5])
+                c1.markdown(f"**{rc['repository']}** (`{rc['default_branch']}`)")
+                c2.caption(
+                    f"GitHub Token: {'✓' if rc['has_github_token'] else '✗'} · "
+                    f"Webhook Secret: {'✓' if rc['has_webhook_secret'] else '✗'} · "
+                    f"AI: {'Custom Key' if rc['has_gemini_key'] else 'Platform'}"
+                )
+                if c3.button("🔄 Sync Failure", key=f"sync_{rc['id']}", use_container_width=True):
+                    s_status, s_body = api_post(
+                        f"/api/v1/webhooks/github/sync?repository={rc['repository']}&branch={rc['default_branch']}"
+                    )
+                    if s_status == 202 and isinstance(s_body, dict):
+                        if s_body.get("status") == "accepted" and s_body.get("incident_id"):
+                            st.session_state.current_incident_id = s_body["incident_id"]
+                            st.session_state.page = "tracker"
+                            st.rerun()
+                        else:
+                            st.info(s_body.get("message", "No new failures found."))
+                    else:
+                        st.error(f"Sync failed (HTTP {s_status})")
+                if c4.button("Disconnect", key=f"del_{rc['id']}", use_container_width=True):
+                    d_status, _ = api_delete(f"/api/v1/repos/{rc['id']}")
+                    if d_status == 204:
+                        st.rerun()
+    else:
+        st.caption("No repositories connected yet. Use the form above to connect your GitHub repo.")
 
 
 # ─────────────────────────────────────────────

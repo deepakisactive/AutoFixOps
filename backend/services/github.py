@@ -14,16 +14,25 @@ class GitHubService:
         else:
             self.client = None
 
-    def get_repo(self, repo_name: str) -> Repository:
+    def _get_client(self, token: str | None = None) -> Github:
+        if token:
+            return Github(auth=Auth.Token(token))
         if not self.client:
             raise ValueError("GitHub Token not configured")
-        return self.client.get_repo(repo_name)
+        return self.client
+
+    def get_repo(self, repo_name: str, token: str | None = None) -> Repository:
+        return self._get_client(token).get_repo(repo_name)
 
     def get_failed_workflow_runs(
-        self, repo_name: str, branch: str | None = None, limit: int = 10
+        self,
+        repo_name: str,
+        branch: str | None = None,
+        limit: int = 10,
+        token: str | None = None,
     ) -> list[dict]:
         """Return recent failed GitHub Actions workflow runs (excluding autofixops branches)."""
-        repo = self.get_repo(repo_name)
+        repo = self.get_repo(repo_name, token=token)
         kwargs = {"branch": branch} if branch else {}
         runs = repo.get_workflow_runs(**kwargs)
         failed: list[dict] = []
@@ -50,18 +59,21 @@ class GitHubService:
         return failed
 
     def get_latest_failed_run(
-        self, repo_name: str, branch: str | None = None
+        self, repo_name: str, branch: str | None = None, token: str | None = None
     ) -> dict | None:
         """Return the most recent failed GitHub Actions run for repo/branch, if any."""
-        runs = self.get_failed_workflow_runs(repo_name, branch=branch, limit=1)
+        runs = self.get_failed_workflow_runs(repo_name, branch=branch, limit=1, token=token)
         return runs[0] if runs else None
 
-    def get_workflow_logs(self, repo_name: str, run_id: int) -> str:
-        repo = self.get_repo(repo_name)
+    def get_workflow_logs(
+        self, repo_name: str, run_id: int, token: str | None = None
+    ) -> str:
+        repo = self.get_repo(repo_name, token=token)
+        effective_token = token or settings.GITHUB_TOKEN
         try:
             run = repo.get_workflow_run(run_id)
             logs_url = run.logs_url or ""
-            if settings.GITHUB_TOKEN and logs_url.startswith("http"):
+            if effective_token and logs_url.startswith("http"):
                 try:
                     import urllib.request
                     import io
@@ -70,9 +82,9 @@ class GitHubService:
                     req = urllib.request.Request(
                         f"https://api.github.com/repos/{repo_name}/actions/runs/{run_id}/logs",
                         headers={
-                            "Authorization": f"Bearer {settings.GITHUB_TOKEN}",
-                            "Accept": "application/vnd.github+json"
-                        }
+                            "Authorization": f"Bearer {effective_token}",
+                            "Accept": "application/vnd.github+json",
+                        },
                     )
                     with urllib.request.urlopen(req, timeout=10) as resp:
                         with zipfile.ZipFile(io.BytesIO(resp.read())) as z:
@@ -81,8 +93,12 @@ class GitHubService:
                                 content = z.read(name).decode("utf-8", errors="ignore")
                                 if "error" in content.lower() or "fail" in content.lower():
                                     lines = [
-                                        line for line in content.splitlines()
-                                        if any(kw in line.upper() for kw in ("ERROR", "FAIL", "EXCEPTION", "TRACEBACK", "MODULENOTFOUND"))
+                                        line
+                                        for line in content.splitlines()
+                                        if any(
+                                            kw in line.upper()
+                                            for kw in ("ERROR", "FAIL", "EXCEPTION", "TRACEBACK", "MODULENOTFOUND")
+                                        )
                                     ]
                                     if lines:
                                         all_text.append(f"--- {name} ---\n" + "\n".join(lines[-25:]))
@@ -94,29 +110,42 @@ class GitHubService:
         except Exception as e:
             return f"Failed to fetch logs for run {run_id}: {str(e)}"
 
-    def get_recent_commits(self, repo_name: str, branch: str = "main", limit: int = 10):
-        repo = self.get_repo(repo_name)
+    def get_recent_commits(
+        self, repo_name: str, branch: str = "main", limit: int = 10, token: str | None = None
+    ):
+        repo = self.get_repo(repo_name, token=token)
         commits = repo.get_commits(sha=branch)
         return [{"sha": c.sha, "message": c.commit.message} for c in commits[:limit]]
 
-    def create_branch(self, repo_name: str, base_branch: str, new_branch: str) -> str:
-        repo = self.get_repo(repo_name)
+    def create_branch(
+        self, repo_name: str, base_branch: str, new_branch: str, token: str | None = None
+    ) -> str:
+        repo = self.get_repo(repo_name, token=token)
         base_ref = repo.get_git_ref(f"heads/{base_branch}")
         try:
             repo.create_git_ref(ref=f"refs/heads/{new_branch}", sha=base_ref.object.sha)
-            logger.info(f"Created fresh branch {new_branch} from {base_branch} (sha: {base_ref.object.sha[:8]}) in {repo_name}")
+            logger.info(
+                f"Created fresh branch {new_branch} from {base_branch} (sha: {base_ref.object.sha[:8]}) in {repo_name}"
+            )
         except Exception as e:
             logger.info(f"Branch {new_branch} already exists or reference could not be created: {e}")
         return new_branch
 
     def update_file_content(
-        self, repo_name: str, file_path: str, content: str, commit_message: str, branch: str, base_branch: str = "main"
+        self,
+        repo_name: str,
+        file_path: str,
+        content: str,
+        commit_message: str,
+        branch: str,
+        base_branch: str = "main",
+        token: str | None = None,
     ) -> str | None:
-        repo = self.get_repo(repo_name)
+        repo = self.get_repo(repo_name, token=token)
         try:
             repo.get_branch(branch)
         except Exception:
-            self.create_branch(repo_name, base_branch, branch)
+            self.create_branch(repo_name, base_branch, branch, token=token)
 
         try:
             contents = repo.get_contents(file_path, ref=branch)
@@ -127,17 +156,33 @@ class GitHubService:
                 logger.info(f"File {file_path} on {branch} already has identical content, skipping redundant commit")
                 return contents.sha
             res = repo.update_file(contents.path, commit_message, content, contents.sha, branch=branch)
-            commit_sha = res["commit"].sha if isinstance(res, dict) and "commit" in res else getattr(getattr(res, "commit", None), "sha", None)
+            commit_sha = (
+                res["commit"].sha
+                if isinstance(res, dict) and "commit" in res
+                else getattr(getattr(res, "commit", None), "sha", None)
+            )
             logger.info(f"Updated {file_path} on branch {branch} (commit {commit_sha[:8] if commit_sha else '?'})")
             return commit_sha
         except Exception:
             res = repo.create_file(file_path, commit_message, content, branch=branch)
-            commit_sha = res["commit"].sha if isinstance(res, dict) and "commit" in res else getattr(getattr(res, "commit", None), "sha", None)
+            commit_sha = (
+                res["commit"].sha
+                if isinstance(res, dict) and "commit" in res
+                else getattr(getattr(res, "commit", None), "sha", None)
+            )
             logger.info(f"Created {file_path} on branch {branch} (commit {commit_sha[:8] if commit_sha else '?'})")
             return commit_sha
 
-    def create_pull_request(self, repo_name: str, title: str, body: str, head: str, base: str = "main") -> str:
-        repo = self.get_repo(repo_name)
+    def create_pull_request(
+        self,
+        repo_name: str,
+        title: str,
+        body: str,
+        head: str,
+        base: str = "main",
+        token: str | None = None,
+    ) -> str:
+        repo = self.get_repo(repo_name, token=token)
         owner = repo.owner.login
         try:
             for pr in repo.get_pulls(state="open", base=base):

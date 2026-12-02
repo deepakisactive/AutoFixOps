@@ -162,3 +162,55 @@ class TestGitHubWebhooks:
             assert resp.status_code == 200
             assert len(resp.json()["runs"]) == 1
             assert resp.json()["runs"][0]["id"] == 101
+
+    @pytest.mark.asyncio
+    async def test_multi_repo_onboarding_and_per_repo_webhook_secret(self, client):
+        # Connect a third-party user's repository
+        create_resp = client.post(
+            "/api/v1/repos/",
+            json={
+                "repository": "alice/demo-app",
+                "default_branch": "main",
+                "github_token": "ghp_alice_secret_token",
+                "webhook_secret": "alice_wh_secret",
+            },
+        )
+        assert create_resp.status_code == 201
+        repo_data = create_resp.json()
+        assert repo_data["repository"] == "alice/demo-app"
+        assert repo_data["webhook_secret"] == "alice_wh_secret"
+        assert repo_data["has_github_token"] is True
+
+        # List endpoint must mask raw secrets
+        list_resp = client.get("/api/v1/repos/")
+        assert list_resp.status_code == 200
+        items = list_resp.json()
+        assert any(r["repository"] == "alice/demo-app" for r in items)
+        assert "github_token" not in items[0]
+        assert "webhook_secret" not in items[0]
+
+        # Webhook for alice/demo-app must verify against alice_wh_secret
+        payload = {
+            "action": "completed",
+            "repository": {"full_name": "alice/demo-app"},
+            "workflow_run": {"id": 777888, "name": "CI", "head_branch": "main", "conclusion": "failure"},
+        }
+        body = json.dumps(payload).encode("utf-8")
+        sig = "sha256=" + hmac.new(b"alice_wh_secret", body, hashlib.sha256).hexdigest()
+
+        with patch("backend.services.incident_service.github_service") as mock_gh:
+            mock_gh.get_workflow_logs.return_value = "ERROR: failed"
+            wh_resp = client.post(
+                "/api/v1/webhooks/github",
+                content=body,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": sig},
+            )
+            assert wh_resp.status_code == 202
+            assert wh_resp.json()["repository"] == "alice/demo-app"
+            mock_gh.get_workflow_logs.assert_called_once_with(
+                "alice/demo-app", 777888, token="ghp_alice_secret_token"
+            )
+
+        # Disconnect repo cleanly
+        del_resp = client.delete(f"/api/v1/repos/{repo_data['id']}")
+        assert del_resp.status_code == 204

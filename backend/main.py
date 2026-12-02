@@ -1,9 +1,23 @@
 import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from fastapi.middleware.cors import CORSMiddleware
 from backend.core.config import settings
 from backend.core.logging import setup_logging
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        from backend.database.session import engine
+        from backend.models import Base
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"DB table auto-init skipped: {e}")
+    yield
+
 
 def create_app() -> FastAPI:
     # Setup structured logging
@@ -14,7 +28,8 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.PROJECT_NAME,
         openapi_url=f"{settings.API_V1_STR}/openapi.json",
-        description="Autonomous AutoFixOps DevOps Pipeline Agent API"
+        description="Autonomous AutoFixOps DevOps Pipeline Agent API",
+        lifespan=lifespan,
     )
 
     # Setup CORS

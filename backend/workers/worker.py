@@ -14,10 +14,6 @@ celery_app = Celery(
     backend=settings.CELERY_RESULT_BACKEND
 )
 
-# NOTE: No task_routes — tasks go to the default 'celery' queue which the
-# worker already listens on. Routing to 'main-queue' while the worker
-# listens on 'celery' means tasks are never received.
-
 
 async def _update_incident_status(incident_id: str, status: str) -> None:
     """Update incident status in PostgreSQL using get_db_session."""
@@ -38,12 +34,13 @@ async def _update_incident_status(incident_id: str, status: str) -> None:
         logger.exception(f"[{incident_id}] Failed to update DB status to {status}")
 
 
-async def _get_incident_meta(incident_id: str) -> tuple[str, str]:
-    """Fetch repository and target base branch for the incident."""
+async def _get_incident_meta(incident_id: str) -> tuple[str, str, str | None, str | None]:
+    """Fetch repository, target base branch, and optional per-repo credentials."""
     try:
         from backend.database.session import get_db_session
         from sqlalchemy import select
         from backend.models.incident import Incident
+        from backend.models.repo_config import RepositoryConfig
 
         async with get_db_session() as session:
             result = await session.execute(
@@ -51,10 +48,22 @@ async def _get_incident_meta(incident_id: str) -> tuple[str, str]:
             )
             inc = result.scalars().first()
             if inc:
-                return inc.repository, inc.branch
+                cfg_res = await session.execute(
+                    select(RepositoryConfig).where(
+                        RepositoryConfig.repository == inc.repository,
+                        RepositoryConfig.is_active == True,
+                    )
+                )
+                cfg = cfg_res.scalars().first()
+                return (
+                    inc.repository,
+                    inc.branch,
+                    cfg.github_token if cfg else None,
+                    cfg.gemini_api_key if cfg else None,
+                )
     except Exception:
         pass
-    return settings.GITHUB_REPO, "main"
+    return settings.GITHUB_REPO, "main", None, None
 
 
 @celery_app.task(name="backend.workers.worker.process_incident", bind=True)
@@ -62,10 +71,9 @@ def process_incident(self, incident_id: str, evidence: str):
     logger.info(f"[TASK RECEIVED] incident_id={incident_id}")
     logger.info(f"[{incident_id}] Evidence (first 200 chars): {evidence[:200]}")
 
-    # Mark incident as INVESTIGATING in DB
     asyncio.run(_update_incident_status(incident_id, "INVESTIGATING"))
 
-    repo_name, base_branch = asyncio.run(_get_incident_meta(incident_id))
+    repo_name, base_branch, gh_token, gemini_key = asyncio.run(_get_incident_meta(incident_id))
     fix_branch = f"autofixops/fix-{incident_id[:8]}"
 
     initial_state = {
@@ -84,6 +92,8 @@ def process_incident(self, incident_id: str, evidence: str):
         "base_branch": base_branch,
         "repository": repo_name,
         "last_commit_sha": None,
+        "github_token": gh_token,
+        "gemini_api_key": gemini_key,
     }
 
     try:
@@ -101,8 +111,6 @@ def process_incident(self, incident_id: str, evidence: str):
         logger.error(f"[{incident_id}] Workflow raised an exception: {exc}")
         logger.error(traceback.format_exc())
 
-    # Write final status back to DB
     asyncio.run(_update_incident_status(incident_id, final_status))
     logger.info(f"[{incident_id}] process_incident task done. Returned: {final_status}")
     return final_status
-

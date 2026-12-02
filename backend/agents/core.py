@@ -1,9 +1,8 @@
 """
 Agent System — orchestrates all AI agent calls via Google Gemini API.
 
-Uses a single configurable Gemini model (`settings.GEMINI_MODEL`, default: gemini-2.5-flash)
-for classification, root-cause analysis, remediation planning, safety validation,
-learning extraction, and batch analysis.
+Supports optional per-repository `api_key` and `github_token` overrides for
+multi-repository production deployments, falling back to server defaults.
 """
 
 from backend.services.gemini_service import gemini_service
@@ -19,19 +18,13 @@ from backend.agents.prompts import (
 
 
 class AgentSystem:
-    # ------------------------------------------------------------------
-    # Classification
-    # ------------------------------------------------------------------
-    async def classify_failure(self, context: str) -> ClassificationResult:
+    async def classify_failure(self, context: str, api_key: str | None = None) -> ClassificationResult:
         prompt = CLASSIFICATION_PROMPT.format(context=context)
         return await gemini_service.generate_structured_output(
-            prompt, ClassificationResult
+            prompt, ClassificationResult, api_key=api_key
         )
 
-    # ------------------------------------------------------------------
-    # Root Cause Analysis
-    # ------------------------------------------------------------------
-    async def analyze_root_cause(self, context: str) -> RootCauseResult:
+    async def analyze_root_cause(self, context: str, api_key: str | None = None) -> RootCauseResult:
         error_lines = [
             line for line in context.split("\n")
             if any(kw in line.upper() for kw in ("ERROR", "FATAL", "EXCEPTION"))
@@ -39,30 +32,21 @@ class AgentSystem:
         truncated = "\n".join(error_lines)[-5000:] if error_lines else context[-5000:]
         prompt = ROOT_CAUSE_PROMPT.format(context=truncated)
         return await gemini_service.generate_structured_output(
-            prompt, RootCauseResult
+            prompt, RootCauseResult, api_key=api_key
         )
 
-    # ------------------------------------------------------------------
-    # Remediation Planning
-    # ------------------------------------------------------------------
-    async def plan_remediation(self, root_cause: str) -> RemediationPlanResult:
+    async def plan_remediation(self, root_cause: str, api_key: str | None = None) -> RemediationPlanResult:
         prompt = REMEDIATION_PROMPT.format(root_cause=root_cause)
         return await gemini_service.generate_structured_output(
-            prompt, RemediationPlanResult
+            prompt, RemediationPlanResult, api_key=api_key
         )
 
-    # ------------------------------------------------------------------
-    # Safety Validation
-    # ------------------------------------------------------------------
-    async def validate_safety(self, plan: str) -> SafetyValidationResult:
+    async def validate_safety(self, plan: str, api_key: str | None = None) -> SafetyValidationResult:
         prompt = SAFETY_PROMPT.format(plan=plan)
         return await gemini_service.generate_structured_output(
-            prompt, SafetyValidationResult
+            prompt, SafetyValidationResult, api_key=api_key
         )
 
-    # ------------------------------------------------------------------
-    # Execution — no LLM needed; delegates to execution_service
-    # ------------------------------------------------------------------
     async def execute_plan(
         self,
         actions: list,
@@ -70,6 +54,7 @@ class AgentSystem:
         base_branch: str = "main",
         repository: str | None = None,
         incident_id: str | None = None,
+        github_token: str | None = None,
     ) -> ExecutionResult:
         from backend.services.execution_service import execution_service
 
@@ -86,6 +71,8 @@ class AgentSystem:
                 payload["repository"] = repository
             if incident_id and "incident_id" not in payload:
                 payload["incident_id"] = incident_id
+            if github_token and "github_token" not in payload:
+                payload["github_token"] = github_token
 
             try:
                 res = execution_service.execute_action(action_type, payload)
@@ -97,14 +84,12 @@ class AgentSystem:
                 success = False
         return ExecutionResult(success=success, logs="\n".join(logs))
 
-    # ------------------------------------------------------------------
-    # Validate Resolution — checks GitHub CI status on specific branch (no LLM)
-    # ------------------------------------------------------------------
     async def validate_resolution(
         self,
         incident_id: str,
         branch: str | None = None,
         repository: str | None = None,
+        github_token: str | None = None,
     ) -> ValidationResult:
         from backend.services.github import github_service
         from backend.core.config import settings
@@ -114,10 +99,13 @@ class AgentSystem:
         target_branch = branch or (f"autofixops/fix-{incident_id[:8]}" if incident_id else "autofixops-fix")
 
         try:
-            repo = github_service.get_repo(target_repo)
+            repo = (
+                github_service.get_repo(target_repo, token=github_token)
+                if github_token
+                else github_service.get_repo(target_repo)
+            )
 
             matched_run = None
-            # Poll for the workflow run specifically on target_branch (up to 90s)
             for _ in range(18):
                 try:
                     runs = repo.get_workflow_runs(branch=target_branch)
@@ -158,7 +146,6 @@ class AgentSystem:
                         details=f"No CI run detected for branch '{target_branch}' within 90s",
                     )
 
-            # Poll until this run finishes
             for _ in range(18):
                 run_status = str(getattr(matched_run, "status", "")).lower()
                 if run_status in ("in_progress", "queued", "waiting", "requested"):
@@ -184,10 +171,7 @@ class AgentSystem:
         except Exception as e:
             return ValidationResult(is_resolved=False, details=str(e))
 
-    # ------------------------------------------------------------------
-    # Learning Extraction
-    # ------------------------------------------------------------------
-    async def extract_learning(self, incident_data: str) -> LearningResult:
+    async def extract_learning(self, incident_data: str, api_key: str | None = None) -> LearningResult:
         truncated = incident_data[:1000] if incident_data else "CI failure resolved"
         prompt = (
             "Extract a reusable learning pattern and unique signature from "
@@ -195,18 +179,15 @@ class AgentSystem:
         )
         try:
             return await gemini_service.generate_structured_output(
-                prompt, LearningResult
+                prompt, LearningResult, api_key=api_key
             )
         except Exception:
             return LearningResult(pattern_extracted=True, signature="ci_test_failure_resolved")
 
-    # ------------------------------------------------------------------
-    # Batch Analysis
-    # ------------------------------------------------------------------
-    async def batch_analyze(self, incidents: str) -> BatchAnalysisResult:
+    async def batch_analyze(self, incidents: str, api_key: str | None = None) -> BatchAnalysisResult:
         prompt = BATCH_PROMPT.format(incidents=incidents)
         return await gemini_service.generate_structured_output(
-            prompt, BatchAnalysisResult
+            prompt, BatchAnalysisResult, api_key=api_key
         )
 
 

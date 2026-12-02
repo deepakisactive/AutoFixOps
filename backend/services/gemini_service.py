@@ -85,12 +85,14 @@ class GeminiService:
         stop=stop_after_attempt(4),
         retry=retry_if_exception_type((httpx.HTTPError, APIError, ValueError)),
     )
-    async def generate_structured_output(self, prompt: str, schema: Type[T]) -> T:
+    async def generate_structured_output(
+        self, prompt: str, schema: Type[T], api_key: str | None = None
+    ) -> T:
         """
         Invoke the Gemini LLM and parse the response into the given Pydantic schema.
-        Retries transient API, network, and structured-output parse errors.
+        Uses an optional per-repository api_key if supplied, else the server default.
         """
-        llm_client = self.llm
+        llm_client = _build_llm(self.model, api_key) if api_key else self.llm
         async with self.limiter:
             structured_llm = llm_client.with_structured_output(schema)
             try:

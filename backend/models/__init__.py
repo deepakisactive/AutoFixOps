@@ -7,6 +7,7 @@ from backend.models.action import Action
 from backend.models.validation import Validation
 from backend.models.learning_pattern import LearningPattern
 from backend.models.audit_log import AuditLog
+from backend.models.repo_config import RepositoryConfig
 
 __all__ = [
     "Base",
@@ -17,5 +18,6 @@ __all__ = [
     "Action",
     "Validation",
     "LearningPattern",
-    "AuditLog"
+    "AuditLog",
+    "RepositoryConfig",
 ]
