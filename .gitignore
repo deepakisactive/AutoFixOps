@@ -1,13 +1,35 @@
-# Environments
+# Environments & Secrets
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 env/
+
+# Python & Testing
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Local Databases & Backups
 *.db
+*.sqlite
+*.sqlite3
+*.bak
+*.log
+
+# OS & IDEs
+.DS_Store
+.vscode/
+.idea/
+
+# Scratch & Archive Artifacts
+*.zip
+paper/test/
 
 # Project Documentation & Phase details
 PRD.md
