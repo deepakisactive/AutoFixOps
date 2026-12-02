@@ -73,3 +73,20 @@ class TestGitHubService:
         result = service.create_branch("owner/repo", "main", "feature")
         assert result == "feature"
         mock_repo.create_git_ref.assert_called_once()
+
+    def test_get_failed_workflow_runs_skips_autofixops_branches(self, github_svc):
+        service, mock_client = github_svc
+        mock_repo = MagicMock()
+
+        fix_run = MagicMock(id=1, name="CI", head_branch="autofixops/fix-abc123", head_sha="aaa", status="completed", conclusion="failure", html_url="http://gh/1", created_at=None)
+        pass_run = MagicMock(id=2, name="CI", head_branch="main", head_sha="bbb", status="completed", conclusion="success", html_url="http://gh/2", created_at=None)
+        fail_run = MagicMock(id=3, name="CI", head_branch="main", head_sha="ccc", status="completed", conclusion="failure", html_url="http://gh/3", created_at=None)
+
+        mock_repo.get_workflow_runs.return_value = [fix_run, pass_run, fail_run]
+        mock_client.get_repo.return_value = mock_repo
+
+        runs = service.get_failed_workflow_runs("owner/repo", branch="main", limit=5)
+        assert len(runs) == 1
+        assert runs[0]["id"] == 3
+        latest = service.get_latest_failed_run("owner/repo", branch="main")
+        assert latest["id"] == 3

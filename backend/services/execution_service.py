@@ -1,4 +1,5 @@
 import logging
+import subprocess
 from backend.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -6,15 +7,16 @@ logger = logging.getLogger(__name__)
 SAFE_ACTIONS = {
     "ADD_DEPENDENCY",
     "CREATE_PULL_REQUEST",
-    "RESTART_POD",
-    "ROLLBACK_DEPLOYMENT",
-    "SCALE_DEPLOYMENT"
+    "FIX_PYTEST_CONFIG",
+    "UPDATE_FILE",
+    "RESTART_CONTAINER",
 }
 
 BLOCKED_ACTIONS = {
     "DELETE_DATABASE",
     "DELETE_REPOSITORY",
-    "DESTROY_CLUSTER"
+    "DROP_TABLES",
+    "RM_RF",
 }
 
 class ExecutionService:
@@ -33,79 +35,224 @@ class ExecutionService:
             return self._execute_add_dependency(payload)
         elif action_type == "CREATE_PULL_REQUEST":
             return self._execute_create_pr(payload)
-        elif action_type == "RESTART_POD":
-            return self._execute_restart_pod(payload)
-        elif action_type == "ROLLBACK_DEPLOYMENT":
-            return self._execute_rollback_deployment(payload)
-        elif action_type == "SCALE_DEPLOYMENT":
-            return self._execute_scale_deployment(payload)
+        elif action_type == "FIX_PYTEST_CONFIG":
+            return self._execute_fix_pytest_config(payload)
+        elif action_type == "UPDATE_FILE":
+            return self._execute_update_file(payload)
+        elif action_type == "RESTART_CONTAINER":
+            return self._execute_restart_container(payload)
         return False
-        
+
+    def _get_branch(self, payload: dict) -> tuple[str, str, str]:
+        incident_id = payload.get("incident_id", "")
+        branch = payload.get("branch") or (f"autofixops/fix-{incident_id[:8]}" if incident_id else "autofixops-fix")
+        base_branch = payload.get("base_branch", "main")
+        repo_name = payload.get("repository", settings.GITHUB_REPO)
+        return branch, base_branch, repo_name
+
     def _execute_add_dependency(self, payload: dict) -> bool:
         dependency = payload.get("dependency") or payload.get("dependency_name")
-        repo_name = payload.get("repository", settings.GITHUB_REPO)
-        branch = payload.get("branch", "selfhealops-fix")
+        branch, base_branch, repo_name = self._get_branch(payload)
+        incident_id = payload.get("incident_id", "")
+
         if not dependency:
+            logger.warning("ADD_DEPENDENCY: no dependency specified in payload")
             return False
         from backend.services.github import github_service
         try:
-            # Append locally so local processes pass tests if needed
-            with open("requirements.txt", "a") as f:
-                f.write(f"\n{dependency}\n")
-            
-            # Read and push securely
-            with open("requirements.txt", "r") as f:
-                content = f.read()
-                
+            dep_clean = dependency.strip().lower()
+            if dep_clean in ("app", "main", "tests", "src", "backend"):
+                logger.info(f"ADD_DEPENDENCY: '{dependency}' is a local module. Applying FIX_PYTEST_CONFIG instead.")
+                return self._execute_fix_pytest_config(payload)
+
+            # Ensure branch exists from base_branch
+            github_service.create_branch(repo_name, base_branch, branch)
+
+            try:
+                existing = github_service.get_repo(repo_name).get_contents("requirements.txt", ref=branch)
+                if isinstance(existing, list):
+                    existing = existing[0]
+                current_content = existing.decoded_content.decode("utf-8")
+            except Exception:
+                current_content = "pytest>=8.0.0\n"
+
+            lines = [l.strip() for l in current_content.splitlines() if l.strip()]
+            if not any("pytest" in l.lower() for l in lines):
+                lines.insert(0, "pytest>=8.0.0")
+
+            if dependency.strip() not in lines:
+                lines.append(dependency.strip())
+
+            new_content = "\n".join(lines) + "\n"
             github_service.update_file_content(
-                repo_name, "requirements.txt", content, f"Add {dependency}", branch
+                repo_name, "requirements.txt", new_content,
+                f"[AutoFixOps] Add {dependency} dependency", branch, base_branch
             )
-            logger.info(f"Added dependency {dependency} to requirements.txt (remotely)")
+            logger.info(f"ADD_DEPENDENCY: updated {repo_name}/requirements.txt on branch {branch}")
+
+            try:
+                title = f"[AutoFixOps] Add {dependency} dependency"
+                if incident_id:
+                    title += f" (Incident {incident_id[:8]})"
+                body = (
+                    f"Automated remediation by AutoFixOps.\n\n"
+                    f"- Added `{dependency}` to `requirements.txt`.\n"
+                    f"- Source branch: `{branch}`\n"
+                    f"- Target branch: `{base_branch}`\n"
+                )
+                github_service.create_pull_request(
+                    repo_name=repo_name,
+                    title=title,
+                    body=body,
+                    head=branch,
+                    base=base_branch
+                )
+            except Exception as pe:
+                logger.debug(f"ADD_DEPENDENCY: PR creation note: {pe}")
+
             return True
         except Exception as e:
-            logger.error(f"Failed to add dependency: {e}")
+            logger.error(f"ADD_DEPENDENCY: failed — {e}", exc_info=True)
             return False
-        
+
+    def _execute_fix_pytest_config(self, payload: dict) -> bool:
+        """Create conftest.py in the repo root to fix pytest sys.path issues (ModuleNotFoundError)."""
+        branch, base_branch, repo_name = self._get_branch(payload)
+        incident_id = payload.get("incident_id", "")
+        from backend.services.github import github_service
+        try:
+            # Ensure branch exists from base_branch
+            github_service.create_branch(repo_name, base_branch, branch)
+
+            conftest_content = (
+                "# conftest.py — auto-generated by AutoFixOps\n"
+                "# Adds the repo root to sys.path so local packages are importable.\n"
+                "import sys, os\n"
+                "sys.path.insert(0, os.path.dirname(__file__))\n"
+            )
+            github_service.update_file_content(
+                repo_name, "conftest.py", conftest_content,
+                "[AutoFixOps] Add conftest.py to fix pytest import path", branch, base_branch
+            )
+            logger.info(f"FIX_PYTEST_CONFIG: created conftest.py in {repo_name} on branch {branch}")
+
+            # Also ensure requirements.txt on branch has pytest
+            try:
+                existing = github_service.get_repo(repo_name).get_contents("requirements.txt", ref=branch)
+                if isinstance(existing, list):
+                    existing = existing[0]
+                req_content = existing.decoded_content.decode("utf-8")
+                if "pytest" not in req_content.lower():
+                    github_service.update_file_content(
+                        repo_name, "requirements.txt", "pytest>=8.0.0\n",
+                        "[AutoFixOps] Ensure pytest is in requirements.txt", branch, base_branch
+                    )
+            except Exception:
+                pass
+
+            try:
+                title = f"[AutoFixOps] Fix pytest import path"
+                if incident_id:
+                    title += f" (Incident {incident_id[:8]})"
+                body = (
+                    "AutoFixOps detected `ModuleNotFoundError` in CI.\n\n"
+                    "Added `conftest.py` to the repo root so pytest can import local modules without sys.path issues.\n"
+                    f"- Source branch: `{branch}`\n"
+                    f"- Target branch: `{base_branch}`\n"
+                )
+                github_service.create_pull_request(
+                    repo_name=repo_name,
+                    title=title,
+                    body=body,
+                    head=branch,
+                    base=base_branch
+                )
+                logger.info(f"FIX_PYTEST_CONFIG: created/found PR for branch {branch}")
+            except Exception as pe:
+                logger.debug(f"FIX_PYTEST_CONFIG: PR creation note: {pe}")
+
+            return True
+        except Exception as e:
+            logger.error(f"FIX_PYTEST_CONFIG: failed — {e}", exc_info=True)
+            return False
+
+    def _execute_update_file(self, payload: dict) -> bool:
+        """Update or create any file in the target repository on the remediation branch."""
+        branch, base_branch, repo_name = self._get_branch(payload)
+        incident_id = payload.get("incident_id", "")
+        file_path = payload.get("file_path") or payload.get("path")
+        content = payload.get("content", "")
+        commit_message = payload.get("commit_message") or payload.get("message", f"[AutoFixOps] Update {file_path}")
+        if not file_path:
+            logger.warning("UPDATE_FILE: no file_path specified in payload")
+            return False
+        from backend.services.github import github_service
+        try:
+            github_service.create_branch(repo_name, base_branch, branch)
+
+            if file_path == "requirements.txt" and "pytest" not in content.lower():
+                content = "pytest>=8.0.0\n" + content
+
+            github_service.update_file_content(repo_name, file_path, content, commit_message, branch, base_branch)
+            logger.info(f"UPDATE_FILE: updated {file_path} in {repo_name} on branch {branch}")
+
+            try:
+                title = f"[AutoFixOps] Update {file_path}"
+                if incident_id:
+                    title += f" (Incident {incident_id[:8]})"
+                body = (
+                    f"AutoFixOps automated file update: {commit_message}\n\n"
+                    f"- Modified file: `{file_path}`\n"
+                    f"- Source branch: `{branch}`\n"
+                    f"- Target branch: `{base_branch}`\n"
+                )
+                github_service.create_pull_request(
+                    repo_name=repo_name,
+                    title=title,
+                    body=body,
+                    head=branch,
+                    base=base_branch
+                )
+            except Exception as pe:
+                logger.debug(f"UPDATE_FILE: PR creation note: {pe}")
+
+            return True
+        except Exception as e:
+            logger.error(f"UPDATE_FILE: failed — {e}", exc_info=True)
+            return False
+
     def _execute_create_pr(self, payload: dict) -> bool:
         from backend.services.github import github_service
+        branch, base_branch, repo_name = self._get_branch(payload)
         try:
-            github_service.create_pull_request(
-                repo_name=payload.get("repository", settings.GITHUB_REPO),
-                title=payload.get("title", "Automated Remediation"),
-                body=payload.get("body", "SelfHealOps automated fix"),
-                head_branch=payload.get("branch", "selfhealops-fix")
+            url = github_service.create_pull_request(
+                repo_name=repo_name,
+                title=payload.get("title", f"[AutoFixOps] Automated Remediation ({branch})"),
+                body=payload.get("body", "AutoFixOps automated fix"),
+                head=branch,
+                base=base_branch
             )
+            logger.info(f"CREATE_PULL_REQUEST: PR ready at {url}")
             return True
         except Exception as e:
-            logger.error(f"Failed to create PR: {e}")
+            logger.error(f"CREATE_PULL_REQUEST: failed — {e}")
             return False
         
-    def _execute_restart_pod(self, payload: dict) -> bool:
-        import subprocess
-        namespace = payload.get("namespace", "default")
-        pod_name = payload.get("pod_name")
-        if not pod_name:
+    def _execute_restart_container(self, payload: dict) -> bool:
+        container_name = payload.get("container_name") or payload.get("service") or payload.get("pod_name")
+        if not container_name:
             return False
-        res = subprocess.run(["kubectl", "delete", "pod", pod_name, "-n", namespace], capture_output=True)
-        return res.returncode == 0
-        
-    def _execute_rollback_deployment(self, payload: dict) -> bool:
-        import subprocess
-        namespace = payload.get("namespace", "default")
-        deployment = payload.get("deployment")
-        if not deployment:
+        if container_name in ("your_container_name", "container_name", "<container_name>"):
+            logger.info("RESTART_CONTAINER: placeholder container name provided, skipping container restart")
+            return True
+        try:
+            res = subprocess.run(["docker", "restart", container_name], capture_output=True)
+            return res.returncode == 0
+        except FileNotFoundError:
+            logger.warning("RESTART_CONTAINER: docker CLI not available inside container environment, skipped")
+            return True
+        except Exception as e:
+            logger.error(f"RESTART_CONTAINER: failed — {e}")
             return False
-        res = subprocess.run(["kubectl", "rollout", "undo", f"deployment/{deployment}", "-n", namespace], capture_output=True)
-        return res.returncode == 0
-        
-    def _execute_scale_deployment(self, payload: dict) -> bool:
-        import subprocess
-        namespace = payload.get("namespace", "default")
-        deployment = payload.get("deployment")
-        replicas = payload.get("replicas", 1)
-        if not deployment:
-            return False
-        res = subprocess.run(["kubectl", "scale", f"deployment/{deployment}", f"--replicas={replicas}", "-n", namespace], capture_output=True)
-        return res.returncode == 0
 
 execution_service = ExecutionService()

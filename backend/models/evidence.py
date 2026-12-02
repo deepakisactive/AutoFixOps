@@ -9,7 +9,7 @@ class Evidence(Base, TimestampMixin):
     __tablename__ = "evidence"
 
     incident_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False)
-    source: Mapped[str] = mapped_column(String, nullable=False, index=True) # e.g. "github", "ci_logs", "kubernetes"
+    source: Mapped[str] = mapped_column(String, nullable=False, index=True) # e.g. "github", "ci_logs", "docker"
     data: Mapped[dict] = mapped_column(JSON, nullable=False)
 
     incident = relationship("Incident", back_populates="evidence")

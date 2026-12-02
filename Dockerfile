@@ -1,4 +1,4 @@
-# SelfHealOps - Production Container Image
+# AutoFixOps - Production Container Image
 # Uses Python 3.12 slim base with system deps for PostgreSQL connectivity
 FROM python:3.12-slim
 

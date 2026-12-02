@@ -2,14 +2,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "SelfHealOps API"
+    PROJECT_NAME: str = "AutoFixOps API"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
 
     CORS_ORIGINS: list[str] = ["*"]  # Override in production .env
 
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/selfhealops"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/autofixops"
     
     # Redis
     REDIS_HOST: str = "localhost"
@@ -28,9 +28,9 @@ class Settings(BaseSettings):
     GITHUB_WEBHOOK_SECRET: Optional[str] = None
     GITHUB_REPO: str = ""
 
-    # AI
-    NVIDIA_API_KEY: Optional[str] = None
-    NIM_MODEL: str = "meta/llama3-70b-instruct"
+    # Google Gemini API — Cloud LLM inference (single unified model across all agent steps)
+    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-2.5-flash"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore")
 

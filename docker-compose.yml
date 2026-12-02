@@ -1,5 +1,4 @@
-# SelfHealOps Docker Compose - local development stack
-version: '3.8'
+# AutoFixOps Docker Compose - deployment-ready stack (cloud Gemini API)
 
 services:
   api:
@@ -7,12 +6,55 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/selfhealops
-      - REDIS_HOST=redis
-      - ENVIRONMENT=development
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@db:5432/autofixops}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://redis:6379/0}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - GITHUB_REPO=${GITHUB_REPO}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
     depends_on:
       - db
       - redis
+    volumes:
+      - .:/app
+
+  worker:
+    build: .
+    command: celery -A backend.workers.worker.celery_app worker --loglevel=info
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@db:5432/autofixops}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://redis:6379/0}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - GITHUB_REPO=${GITHUB_REPO}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+    depends_on:
+      - db
+      - redis
+      - api
+    volumes:
+      - .:/app
+
+  frontend:
+    build: .
+    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    environment:
+      - BACKEND_API_URL=${BACKEND_API_URL:-http://api:8000}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - GITHUB_REPO=${GITHUB_REPO}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    depends_on:
+      - api
     volumes:
       - .:/app
 
@@ -23,7 +65,7 @@ services:
     environment:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=selfhealops
+      - POSTGRES_DB=autofixops
     volumes:
       - postgres_data:/var/lib/postgresql/data
 

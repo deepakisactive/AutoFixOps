@@ -4,7 +4,7 @@
 set -e
 
 echo "========================================"
-echo "    Self-HealOps Environment Setup      "
+echo "      AutoFixOps Environment Setup      "
 echo "========================================"
 echo ""
 
@@ -61,16 +61,16 @@ prompt_for_value() {
     eval $var_name=\"$input_value\"
 }
 
-prompt_for_value "NVIDIA API Key (Required for NIM LLM inference)" "" NVIDIA_API_KEY
+prompt_for_value "Google Gemini API Key" "" GEMINI_API_KEY
+prompt_for_value "Gemini Model" "gemini-2.5-flash" GEMINI_MODEL
 prompt_for_value "GitHub Personal Access Token (Required for PRs and Commits)" "" GITHUB_TOKEN
 prompt_for_value "GitHub Webhook Secret" "$(openssl rand -hex 32)" GITHUB_WEBHOOK_SECRET
 prompt_for_value "Target GitHub Repository (e.g., amitdevx/OG_GROUP)" "amitdevx/OG_GROUP" GITHUB_REPO
-prompt_for_value "NIM Model" "meta/llama-3.1-70b-instruct" NIM_MODEL
-prompt_for_value "Database URL" "sqlite+aiosqlite:///./selfhealops.db" DATABASE_URL
+prompt_for_value "Database URL" "sqlite+aiosqlite:///./autofixops.db" DATABASE_URL
 
 echo "[+] Writing configuration to .env file..."
 cat <<EOF > .env
-PROJECT_NAME="SelfHealOps API"
+PROJECT_NAME="AutoFixOps API"
 API_V1_STR="/api/v1"
 ENVIRONMENT="development"
 
@@ -90,9 +90,9 @@ GITHUB_TOKEN="$GITHUB_TOKEN"
 GITHUB_WEBHOOK_SECRET="$GITHUB_WEBHOOK_SECRET"
 GITHUB_REPO="$GITHUB_REPO"
 
-# NVIDIA NIM Integration
-NVIDIA_API_KEY="$NVIDIA_API_KEY"
-NIM_MODEL="$NIM_MODEL"
+# Google Gemini API (Cloud LLM Inference)
+GEMINI_API_KEY="$GEMINI_API_KEY"
+GEMINI_MODEL="${GEMINI_MODEL:-gemini-2.5-flash}"
 EOF
 echo "[+] .env file has been created successfully."
 
@@ -103,9 +103,9 @@ init_db=${init_db:-y}
 if [[ "$init_db" =~ ^[Yy]$ ]]; then
     echo "[+] Initializing database..."
     export PYTHONPATH=.
-    if [ -f "selfhealops.db" ]; then
-        echo "[!] Found existing selfhealops.db. Backing it up to selfhealops.db.bak"
-        cp selfhealops.db selfhealops.db.bak
+    if [ -f "autofixops.db" ]; then
+        echo "[!] Found existing autofixops.db. Backing it up to autofixops.db.bak"
+        cp autofixops.db autofixops.db.bak
     fi
     $PYTHON_CMD init_db.py
 else

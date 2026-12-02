@@ -14,7 +14,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.PROJECT_NAME,
         openapi_url=f"{settings.API_V1_STR}/openapi.json",
-        description="Autonomous Self-Healing DevOps Pipeline Agent API"
+        description="Autonomous AutoFixOps DevOps Pipeline Agent API"
     )
 
     # Setup CORS
@@ -34,9 +34,21 @@ def create_app() -> FastAPI:
     from backend.api.v1 import api_router
     app.include_router(api_router, prefix=settings.API_V1_STR)
     
+    @app.get("/")
+    async def root():
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url="/docs")
+
     @app.get("/health")
     async def health_check():
-        return {"status": "ok", "environment": settings.ENVIRONMENT}
+        return {
+            "status": "ok",
+            "environment": settings.ENVIRONMENT,
+            "llm_provider": "gemini",
+            "llm_model": settings.GEMINI_MODEL,
+            "llm_configured": bool(settings.GEMINI_API_KEY),
+            "webhook_secret_configured": bool(settings.GITHUB_WEBHOOK_SECRET),
+        }
 
     @app.get("/metrics")
     async def metrics():

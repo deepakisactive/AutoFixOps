@@ -197,7 +197,7 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "SelfHealOps Platform Metrics",
-  "uid": "selfhealops-metrics",
+  "title": "AutoFixOps Platform Metrics",
+  "uid": "autofixops-metrics",
   "version": 1
 }

@@ -13,28 +13,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test_module: 
+        test_module:
           - test_agents.py
           - test_api.py
           - test_database.py
           - test_execution_service.py
           - test_github.py
-          - test_nim.py
+          - test_gemini_service.py
           - test_security.py
+          - test_webhooks.py
           - test_workflow.py
 
-    # We provide dummy environment variables for the test suite. 
-    # Since our tests mock out real API calls and use an in-memory SQLite database, 
-    # no actual secrets are required.
+    # Dummy environment variables for the test suite (LLM calls are mocked).
     env:
       GITHUB_TOKEN: "dummy_github_token"
-      NVIDIA_API_KEY: "dummy_nvidia_key"
       SECRET_KEY: "dummy_secret_for_tests_only"
       GITHUB_WEBHOOK_SECRET: "dummy_webhook_secret"
       DATABASE_URL: "sqlite+aiosqlite:///:memory:"
       CELERY_BROKER_URL: "redis://localhost:6379/0"
       CELERY_RESULT_BACKEND: "redis://localhost:6379/1"
       ENVIRONMENT: "test"
+      GEMINI_API_KEY: "dummy_gemini_api_key"
+      GEMINI_MODEL: "gemini-2.5-flash"
 
     steps:
     - name: Checkout Repository

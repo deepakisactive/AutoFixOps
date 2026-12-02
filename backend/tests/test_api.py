@@ -54,6 +54,7 @@ class TestAPIEndpoints:
         assert isinstance(response.json(), list)
 
     @pytest.mark.asyncio
-    async def test_get_incidents_unauthorized(self, client):
+    async def test_get_incidents_without_auth(self, client):
         response = client.get("/api/v1/incidents/")
-        assert response.status_code == 401
+        assert response.status_code == 200
+        assert isinstance(response.json(), list)

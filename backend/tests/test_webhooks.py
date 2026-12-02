@@ -1,0 +1,164 @@
+"""Tests for GitHub webhooks, signature verification, deduplication, and Run ID auto-detection."""
+import hmac
+import hashlib
+import json
+import pytest
+from unittest.mock import patch, MagicMock
+
+
+class TestGitHubWebhooks:
+    """Verify full DB-backed GitHub webhook & auto-sync workflows."""
+
+    @pytest.mark.asyncio
+    async def test_webhook_ping_event(self, client):
+        with patch("backend.api.v1.webhooks.settings") as mock_settings:
+            mock_settings.GITHUB_WEBHOOK_SECRET = None
+            response = client.post(
+                "/api/v1/webhooks/github",
+                json={"zen": "Keep it logically awesome."},
+                headers={"X-GitHub-Event": "ping"},
+            )
+        assert response.status_code == 202
+        assert response.json()["status"] == "ok"
+        assert response.json()["message"] == "pong"
+
+    @pytest.mark.asyncio
+    async def test_webhook_valid_and_invalid_signature(self, client):
+        payload = {"action": "completed", "workflow_run": {"conclusion": "success"}}
+        body = json.dumps(payload).encode("utf-8")
+        secret = "super-secret-webhook-key"
+        sig = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+        with patch("backend.api.v1.webhooks.settings") as mock_settings:
+            mock_settings.GITHUB_WEBHOOK_SECRET = secret
+            bad_resp = client.post(
+                "/api/v1/webhooks/github",
+                content=body,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=deadbeef"},
+            )
+            assert bad_resp.status_code == 403
+
+            ok_resp = client.post(
+                "/api/v1/webhooks/github",
+                content=body,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": sig},
+            )
+            assert ok_resp.status_code == 202
+            assert ok_resp.json()["status"] == "ignored"
+
+    @pytest.mark.asyncio
+    async def test_webhook_failure_creates_db_incident_and_deduplicates(self, client):
+        payload = {
+            "action": "completed",
+            "repository": {"full_name": "deepakisactive/Test-AutoFixOps"},
+            "workflow_run": {
+                "id": 987654321,
+                "name": "CI",
+                "head_branch": "main",
+                "conclusion": "failure",
+                "html_url": "https://github.com/deepakisactive/Test-AutoFixOps/actions/runs/987654321",
+            },
+        }
+        with patch("backend.api.v1.webhooks.settings") as mock_settings, \
+             patch("backend.services.incident_service.github_service") as mock_gh:
+            mock_settings.GITHUB_WEBHOOK_SECRET = None
+            mock_settings.GITHUB_REPO = "deepakisactive/Test-AutoFixOps"
+            mock_gh.get_workflow_logs.return_value = "ERROR: ModuleNotFoundError: No module named 'app'"
+
+            resp1 = client.post("/api/v1/webhooks/github", json=payload)
+            assert resp1.status_code == 202
+            data1 = resp1.json()
+            assert data1["status"] == "accepted"
+            assert data1["pipeline_id"] == "987654321"
+            assert data1["repository"] == "deepakisactive/Test-AutoFixOps"
+            assert data1["branch"] == "main"
+
+            # Verify the incident actually exists in PostgreSQL/SQLite via GET /incidents/{id}
+            inc_resp = client.get(f"/api/v1/incidents/{data1['incident_id']}")
+            assert inc_resp.status_code == 200
+            assert inc_resp.json()["pipeline_id"] == "987654321"
+
+            # Second identical webhook delivery should deduplicate cleanly
+            resp2 = client.post("/api/v1/webhooks/github", json=payload)
+            assert resp2.status_code == 202
+            data2 = resp2.json()
+            assert data2["status"] == "duplicate"
+            assert data2["incident_id"] == data1["incident_id"]
+
+    @pytest.mark.asyncio
+    async def test_webhook_ignores_autofixops_remediation_branch(self, client):
+        payload = {
+            "action": "completed",
+            "repository": {"full_name": "deepakisactive/Test-AutoFixOps"},
+            "workflow_run": {
+                "id": 111222333,
+                "name": "CI",
+                "head_branch": "autofixops/fix-12345678",
+                "conclusion": "failure",
+            },
+        }
+        with patch("backend.api.v1.webhooks.settings") as mock_settings:
+            mock_settings.GITHUB_WEBHOOK_SECRET = None
+            resp = client.post("/api/v1/webhooks/github", json=payload)
+        assert resp.status_code == 202
+        assert resp.json()["status"] == "ignored"
+        assert "remediation branch" in resp.json()["message"]
+
+    @pytest.mark.asyncio
+    async def test_sync_latest_failed_run_auto_creates_incident(self, client):
+        with patch("backend.api.v1.webhooks.github_service") as mock_wh_gh, \
+             patch("backend.services.incident_service.github_service") as mock_inc_gh:
+            mock_wh_gh.get_failed_workflow_runs.return_value = [
+                {
+                    "id": 555666777,
+                    "name": "CI",
+                    "head_branch": "main",
+                    "conclusion": "failure",
+                    "html_url": "https://github.com/deepakisactive/Test-AutoFixOps/actions/runs/555666777",
+                }
+            ]
+            mock_inc_gh.get_workflow_logs.return_value = "FAILED tests/test_app.py"
+
+            resp = client.post(
+                "/api/v1/webhooks/github/sync",
+                params={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main"},
+            )
+            assert resp.status_code == 202
+            data = resp.json()
+            assert data["status"] == "accepted"
+            assert data["pipeline_id"] == "555666777"
+
+            # Syncing again should report already_tracked instead of duplicating
+            resp_again = client.post(
+                "/api/v1/webhooks/github/sync",
+                params={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main"},
+            )
+            assert resp_again.status_code == 202
+            assert resp_again.json()["status"] == "already_tracked"
+
+    @pytest.mark.asyncio
+    async def test_create_incident_without_pipeline_id_auto_detects(self, client):
+        with patch("backend.services.incident_service.github_service") as mock_gh:
+            mock_gh.get_latest_failed_run.return_value = {"id": 444555666, "head_branch": "main"}
+            mock_gh.get_workflow_logs.return_value = "ERROR: assert 200 == 250"
+
+            resp = client.post(
+                "/api/v1/incidents/",
+                json={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main"},
+            )
+            assert resp.status_code == 201
+            assert resp.json()["pipeline_id"] == "444555666"
+
+    @pytest.mark.asyncio
+    async def test_list_failed_github_runs_endpoint(self, client):
+        with patch("backend.api.v1.incidents.github_service") as mock_gh:
+            mock_gh.get_failed_workflow_runs.return_value = [
+                {"id": 101, "name": "CI", "head_branch": "main", "conclusion": "failure"}
+            ]
+            resp = client.get(
+                "/api/v1/incidents/github/runs",
+                params={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main"},
+            )
+            assert resp.status_code == 200
+            assert len(resp.json()["runs"]) == 1
+            assert resp.json()["runs"][0]["id"] == 101

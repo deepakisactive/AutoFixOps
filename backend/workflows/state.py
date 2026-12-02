@@ -1,19 +1,22 @@
-from typing import TypedDict, Annotated, Sequence
-import operator
+from typing import TypedDict, Optional
 from backend.agents.schemas import (
     ClassificationResult, RootCauseResult, RemediationPlanResult, 
     SafetyValidationResult, ExecutionResult, ValidationResult, LearningResult
 )
 
-class IncidentState(TypedDict):
+class IncidentState(TypedDict, total=False):
     incident_id: str
     evidence: str
-    classification: ClassificationResult | None
-    root_cause: RootCauseResult | None
-    remediation_plan: RemediationPlanResult | None
-    safety_validation: SafetyValidationResult | None
-    execution_result: ExecutionResult | None
-    validation_result: ValidationResult | None
-    learning_result: LearningResult | None
+    classification: Optional[ClassificationResult]
+    root_cause: Optional[RootCauseResult]
+    remediation_plan: Optional[RemediationPlanResult]
+    safety_validation: Optional[SafetyValidationResult]
+    execution_result: Optional[ExecutionResult]
+    validation_result: Optional[ValidationResult]
+    learning_result: Optional[LearningResult]
     retry_count: int
-    status: str # OPEN, RESOLVED, ESCALATED
+    status: str # OPEN, RESOLVED, ESCALATED, RETRY
+    branch: Optional[str]
+    base_branch: Optional[str]
+    repository: Optional[str]
+    last_commit_sha: Optional[str]

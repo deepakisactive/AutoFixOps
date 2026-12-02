@@ -13,8 +13,6 @@ def setup_telemetry(app):
     """
     logger.info("Setting up OpenTelemetry")
     provider = TracerProvider()
-    processor = BatchSpanProcessor(ConsoleSpanExporter())
-    provider.add_span_processor(processor)
     trace.set_tracer_provider(provider)
     
     # Instrument the FastAPI app

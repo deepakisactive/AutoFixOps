@@ -1,6 +1,6 @@
 # State Definitions
 
-The SelfHealOps LangGraph orchestration relies on a strictly typed `TypedDict` called `IncidentState`.
+The AutoFixOps LangGraph orchestration relies on a strictly typed `TypedDict` called `IncidentState`.
 
 ```python
 class IncidentState(TypedDict):
