@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # Google Gemini API — Cloud LLM inference (single unified model across all agent steps)
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore")
 

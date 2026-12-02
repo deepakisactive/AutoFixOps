@@ -22,19 +22,17 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-MODEL_DEFAULT = "gemini-2.5-flash"
+MODEL_DEFAULT = "gemini-3.5-flash-lite"
 
 
 def _build_llm(
     model: str,
     api_key: str,
-    temperature: float = 0.1,
 ) -> ChatGoogleGenerativeAI:
     """Build a ChatGoogleGenerativeAI client configured for structured JSON output."""
     return ChatGoogleGenerativeAI(
         model=model,
         google_api_key=api_key,
-        temperature=temperature,
     )
 
 
@@ -69,7 +67,7 @@ class GeminiService:
                 raise RuntimeError(
                     "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in your environment or .env file."
                 )
-            self._llm = _build_llm(self.model, self.api_key, self.temperature)
+            self._llm = _build_llm(self.model, self.api_key)
         return self._llm
 
     @llm.setter

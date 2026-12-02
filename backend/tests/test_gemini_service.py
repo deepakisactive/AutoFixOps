@@ -18,7 +18,7 @@ class TestGeminiService:
     @pytest.fixture
     def svc(self):
         with patch("backend.services.gemini_service.ChatGoogleGenerativeAI") as mock_chat:
-            service = GeminiService(model="gemini-2.5-flash", api_key="test-gemini-key")
+            service = GeminiService(model="gemini-3.5-flash-lite", api_key="test-gemini-key")
             yield service, mock_chat
 
     @pytest.mark.asyncio
@@ -33,9 +33,8 @@ class TestGeminiService:
         assert result.result == "success"
         assert result.score == 0.95
         mock_chat.assert_called_once_with(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             google_api_key="test-gemini-key",
-            temperature=0.1,
         )
 
     @pytest.mark.asyncio
@@ -51,7 +50,7 @@ class TestGeminiService:
     @pytest.mark.asyncio
     async def test_missing_api_key_fails_fast(self):
         with patch("backend.services.gemini_service.settings") as mock_settings:
-            mock_settings.GEMINI_MODEL = "gemini-2.5-flash"
+            mock_settings.GEMINI_MODEL = "gemini-3.5-flash-lite"
             mock_settings.GEMINI_API_KEY = None
             service = GeminiService()
             with pytest.raises(RuntimeError, match="GEMINI_API_KEY is not configured"):
@@ -60,7 +59,7 @@ class TestGeminiService:
     @pytest.mark.asyncio
     async def test_model_name_stored(self, svc):
         service, _ = svc
-        assert service.model == "gemini-2.5-flash"
+        assert service.model == "gemini-3.5-flash-lite"
 
     @pytest.mark.asyncio
     async def test_rate_limiter_created_on_access(self, svc):
@@ -74,8 +73,8 @@ class TestGeminiService:
     async def test_default_model_from_settings(self):
         """GeminiService with no model arg should use settings.GEMINI_MODEL."""
         with patch("backend.services.gemini_service.settings") as mock_settings:
-            mock_settings.GEMINI_MODEL = "gemini-2.5-flash"
+            mock_settings.GEMINI_MODEL = "gemini-3.5-flash-lite"
             mock_settings.GEMINI_API_KEY = "dummy-key"
             service = GeminiService()
-            assert service.model == "gemini-2.5-flash"
+            assert service.model == "gemini-3.5-flash-lite"
             assert service.api_key == "dummy-key"

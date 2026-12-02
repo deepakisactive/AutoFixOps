@@ -14,7 +14,7 @@ from datetime import datetime
 # Config
 # ─────────────────────────────────────────────
 API_BASE = os.environ.get("BACKEND_API_URL", "http://localhost:8000")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 API_TIMEOUT = 30  # seconds
 
 # Default Demo / Repository Settings

@@ -62,7 +62,7 @@ prompt_for_value() {
 }
 
 prompt_for_value "Google Gemini API Key" "" GEMINI_API_KEY
-prompt_for_value "Gemini Model" "gemini-2.5-flash" GEMINI_MODEL
+prompt_for_value "Gemini Model" "gemini-3.5-flash-lite" GEMINI_MODEL
 prompt_for_value "GitHub Personal Access Token (Required for PRs and Commits)" "" GITHUB_TOKEN
 prompt_for_value "GitHub Webhook Secret" "$(openssl rand -hex 32)" GITHUB_WEBHOOK_SECRET
 prompt_for_value "Target GitHub Repository (e.g., deepakisactive/Test-AutoFixOps)" "deepakisactive/Test-AutoFixOps" GITHUB_REPO
@@ -92,7 +92,7 @@ GITHUB_REPO="$GITHUB_REPO"
 
 # Google Gemini API (Cloud LLM Inference)
 GEMINI_API_KEY="$GEMINI_API_KEY"
-GEMINI_MODEL="${GEMINI_MODEL:-gemini-2.5-flash}"
+GEMINI_MODEL="${GEMINI_MODEL:-gemini-3.5-flash-lite}"
 EOF
 echo "[+] .env file has been created successfully."
 

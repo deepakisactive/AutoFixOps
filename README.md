@@ -6,7 +6,7 @@
 
 ## Overview
 
-AutoFixOps operates as an event-driven, LangGraph-powered state machine that listens for GitHub Actions CI failures (via GitHub Webhooks or 1-click repository sync), fetches raw build/test logs, diagnoses root causes with **Google Gemini** (`gemini-2.5-flash`), validates remediation plans against strict safety policies, applies fixes on isolated Git branches (`autofixops/fix-*`), verifies real GitHub Actions CI passes on the fix branch, and opens a pull request for review.
+AutoFixOps operates as an event-driven, LangGraph-powered state machine that listens for GitHub Actions CI failures (via GitHub Webhooks or 1-click repository sync), fetches raw build/test logs, diagnoses root causes with **Google Gemini** (`gemini-3.5-flash-lite`), validates remediation plans against strict safety policies, applies fixes on isolated Git branches (`autofixops/fix-*`), verifies real GitHub Actions CI passes on the fix branch, and opens a pull request for review.
 
 Key capabilities:
 - **Automatic GitHub Webhooks (`POST /api/v1/webhooks/github`)** with HMAC-SHA256 signature verification, branch-loop protection, and duplicate-run deduplication.
@@ -48,7 +48,7 @@ graph TD
 | Component | Technology | Description |
 | :--- | :--- | :--- |
 | **Backend API** | Python 3.12 + FastAPI | Async REST endpoints, health checks, and GitHub Webhook receiver. |
-| **LLM Inference** | Google Gemini API (`langchain-google-genai`) | Unified cloud inference (`gemini-2.5-flash`) with Pydantic structured outputs. |
+| **LLM Inference** | Google Gemini API (`langchain-google-genai`) | Unified cloud inference (`gemini-3.5-flash-lite`) with Pydantic structured outputs. |
 | **Orchestration** | LangGraph | Stateful remediation workflow with `MemorySaver` checkpoints. |
 | **Task Queue** | Celery + Redis | Asynchronous background execution of remediation workflows. |
 | **Database** | PostgreSQL / SQLite | Async SQLAlchemy ORM for incidents, evidence, analyses, actions, and learning patterns. |

@@ -34,7 +34,7 @@ nano .env
 ```
 Required values in `.env`:
 - `GEMINI_API_KEY`
-- `GEMINI_MODEL="gemini-2.5-flash"`
+- `GEMINI_MODEL="gemini-3.5-flash-lite"`
 - `GITHUB_TOKEN`
 - `GITHUB_WEBHOOK_SECRET` (generate one with `openssl rand -hex 32`)
 - `GITHUB_REPO="deepakisactive/Test-AutoFixOps"`
