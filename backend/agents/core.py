@@ -25,11 +25,7 @@ class AgentSystem:
         )
 
     async def analyze_root_cause(self, context: str, api_key: str | None = None) -> RootCauseResult:
-        error_lines = [
-            line for line in context.split("\n")
-            if any(kw in line.upper() for kw in ("ERROR", "FATAL", "EXCEPTION"))
-        ]
-        truncated = "\n".join(error_lines)[-5000:] if error_lines else context[-5000:]
+        truncated = context[-5000:] if context else ""
         prompt = ROOT_CAUSE_PROMPT.format(context=truncated)
         return await gemini_service.generate_structured_output(
             prompt, RootCauseResult, api_key=api_key
@@ -164,6 +160,17 @@ class AgentSystem:
                 f"CI run #{run_id} ({event} on branch {target_branch}): "
                 f"status={run_status}, conclusion={conclusion}"
             )
+            if not is_resolved and isinstance(run_id, int):
+                try:
+                    fail_logs = (
+                        github_service.get_workflow_logs(target_repo, run_id, token=github_token)
+                        if github_token
+                        else github_service.get_workflow_logs(target_repo, run_id)
+                    )
+                    if fail_logs:
+                        details += f"\n--- Latest CI Logs (Run #{run_id}) ---\n{fail_logs[-4000:]}"
+                except Exception:
+                    pass
             return ValidationResult(
                 is_resolved=is_resolved,
                 details=details,

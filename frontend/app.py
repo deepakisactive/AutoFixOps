@@ -34,10 +34,10 @@ st.set_page_config(
 st.markdown("""
 <style>
     .block-container { padding-top: 1.4rem; padding-bottom: 2rem; max-width: 1240px; }
-    .brand-title { font-size: 1.55rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em; margin-bottom: 0; }
-    .brand-sub { font-size: 0.82rem; color: #64748B; margin-bottom: 1rem; }
-    .page-header { font-size: 1.85rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
-    .page-sub { font-size: 0.95rem; color: #64748B; margin-bottom: 1.25rem; }
+    .brand-title { font-size: 1.55rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0; }
+    .brand-sub { font-size: 0.82rem; color: #94A3B8; margin-bottom: 1rem; }
+    .page-header { font-size: 1.85rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
+    .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.25rem; }
 
     .badge {
         display: inline-block; padding: 3px 10px; border-radius: 999px;
@@ -52,7 +52,7 @@ st.markdown("""
     .step-active { color: #2563EB; font-weight: 600; font-size: 0.86rem; }
     .step-fail   { color: #DC2626; font-weight: 600; font-size: 0.86rem; }
     .step-wait   { color: #94A3B8; font-size: 0.86rem; }
-    .eta-pill    { background: #F1F5F9; color: #475569; padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 500; }
+    .eta-pill    { background: rgba(148, 163, 184, 0.18); color: inherit; padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 500; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -207,7 +207,7 @@ def render_live_tracker(incident_id: str, session_key: str):
     steps_done = STATUS_STEP_MAP.get(current_status, 1)
 
     with st.container(border=True):
-        h1, h2 = st.columns([4.5, 1])
+        h1, h2 = st.columns([4.5, 1], vertical_alignment="center")
         h1.markdown(
             f"### Live Tracker · `{repo_name}` · Run `{run_id}` {_status_badge(current_status)}",
             unsafe_allow_html=True,
@@ -255,7 +255,7 @@ def render_live_tracker(incident_id: str, session_key: str):
                 else:
                     state_label, state_cls, bar_val = f"⏸ Pending ({est_time})", "step-wait", 0.0
 
-                c1, c2, c3, c4 = st.columns([0.5, 4.5, 3, 2])
+                c1, c2, c3, c4 = st.columns([0.5, 4.5, 3, 2], vertical_alignment="center")
                 c1.markdown(f"**{icon}**")
                 c2.markdown(f"**{step_num}. {name}** <span class='eta-pill'>{est_time}</span> — {desc}", unsafe_allow_html=True)
                 c3.progress(bar_val)
@@ -369,7 +369,7 @@ def page_demo():
     c5.metric("Resolution Rate", rate)
 
     # Controls bar: Status filter + Sync Latest Failure + Open PRs link
-    fcol, scol, lcol = st.columns([2, 2, 2])
+    fcol, scol, lcol = st.columns([2, 2, 2], vertical_alignment="bottom")
     status_filter = fcol.selectbox("Filter Status", ["All", "Active", "RESOLVED", "ESCALATED"], key="demo_filter")
     if scol.button("🔄 Sync Latest Failure", type="primary", use_container_width=True):
         with st.spinner("Checking GitHub Actions…"):
@@ -405,7 +405,7 @@ def page_demo():
 
     for inc in filtered[:12]:
         with st.container(border=True):
-            r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5])
+            r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5], vertical_alignment="center")
             r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
             r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
             r3.caption(_fmt_dt(inc.get("created_at", "")))
@@ -489,7 +489,7 @@ def page_public():
 
     for rc in public_repos:
         with st.container(border=True):
-            c1, c2, c3, c4 = st.columns([3.5, 2.5, 2, 1.5])
+            c1, c2, c3, c4 = st.columns([3.5, 2.5, 2, 1.5], vertical_alignment="center")
             c1.markdown(f"**[{rc['repository']}](https://github.com/{rc['repository']})** (`{rc['default_branch']}`)")
             c2.caption("GitHub Token: ✓ · Your Gemini Key: ✓ · Webhook: ✓")
             if c3.button("🔄 Sync Latest Failure", key=f"pub_sync_{rc['id']}", use_container_width=True):
@@ -522,7 +522,7 @@ def page_public():
         st.markdown(f"**Recent Incidents for `{selected_repo}`**")
         for inc in scoped_incs[::-1][:8]:
             with st.container(border=True):
-                r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5])
+                r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5], vertical_alignment="center")
                 r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
                 r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
                 r3.caption(_fmt_dt(inc.get("created_at", "")))

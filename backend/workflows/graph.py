@@ -149,12 +149,37 @@ async def classify_node(state: IncidentState):
         return {"classification": fallback}
 
 
+def _fetch_repo_context(state: IncidentState) -> str:
+    """Fetch repository source/test files from the active fix branch (if exists) or base branch."""
+    repo_name = state.get("repository")
+    if not repo_name:
+        return ""
+    try:
+        from backend.services.github import github_service
+        gh_token = state.get("github_token")
+        branch = state.get("branch") if state.get("retry_count", 0) > 0 else state.get("base_branch", "main")
+        target_branch = branch or state.get("base_branch") or "main"
+        kwargs = {"token": gh_token} if gh_token else {}
+        ctx = github_service.get_repo_source_context(repo_name, branch=target_branch, **kwargs)
+        if not ctx and target_branch != (state.get("base_branch") or "main"):
+            ctx = github_service.get_repo_source_context(
+                repo_name, branch=state.get("base_branch") or "main", **kwargs
+            )
+        return ctx
+    except Exception:
+        return ""
+
+
 async def rca_node(state: IncidentState):
     logger.info(f"[{_iid(state)}] NODE: rca — start")
     await _set_db_status(_iid(state), "ROOT_CAUSE_ANALYSIS")
+    repo_ctx = _fetch_repo_context(state)
+    rca_input = state["evidence"]
+    if repo_ctx:
+        rca_input = f"{state['evidence'][-2500:]}\n\n--- Repository Source Files ---\n{repo_ctx[:2400]}"
     try:
         kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
-        res = await asyncio.wait_for(agent_system.analyze_root_cause(state["evidence"], **kwargs), timeout=120.0)
+        res = await asyncio.wait_for(agent_system.analyze_root_cause(rca_input, **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: rca — done: {res}")
         await _save_analysis_to_db(_iid(state), state.get("classification"), res)
         return {"root_cause": res}
@@ -188,11 +213,16 @@ async def rca_node(state: IncidentState):
 
 async def plan_node(state: IncidentState):
     rc = state["root_cause"].primary_root_cause if state["root_cause"] else ""
+    rec = state["root_cause"].recommended_remediation if state["root_cause"] else ""
     logger.info(f"[{_iid(state)}] NODE: plan — start. Root cause: {rc[:200]}")
     await _set_db_status(_iid(state), "REMEDIATING")
+    repo_ctx = _fetch_repo_context(state)
+    plan_input = f"{rc}\nRecommended fix: {rec}".strip()
+    if repo_ctx:
+        plan_input += f"\n\n--- Latest Failure Logs ---\n{state.get('evidence', '')[-1800:]}\n\n--- Repository Source Files ---\n{repo_ctx}"
     try:
         kwargs = {"api_key": state["gemini_api_key"]} if state.get("gemini_api_key") else {}
-        res = await asyncio.wait_for(agent_system.plan_remediation(rc, **kwargs), timeout=120.0)
+        res = await asyncio.wait_for(agent_system.plan_remediation(plan_input, **kwargs), timeout=120.0)
         logger.info(f"[{_iid(state)}] NODE: plan — done: {res}")
         # Validate that the plan has actions; if not, use fallback
         if not res or not res.actions:
@@ -374,7 +404,11 @@ async def retry_node(state: IncidentState):
     new_count = state.get("retry_count", 0) + 1
     logger.warning(f"[{_iid(state)}] NODE: retry — attempt {new_count}")
     await _set_db_status(_iid(state), "RETRY")
-    return {"retry_count": new_count, "status": "RETRYING"}
+    vr = state.get("validation_result")
+    new_evidence = state.get("evidence", "")
+    if vr and getattr(vr, "details", None):
+        new_evidence = f"{new_evidence}\n\n=== RETRY {new_count} CI VALIDATION FAILURE ===\n{vr.details}"
+    return {"retry_count": new_count, "status": "RETRYING", "evidence": new_evidence}
 
 
 def safety_edge(state: IncidentState):
@@ -434,7 +468,7 @@ workflow.add_conditional_edges("safety", safety_edge, {"execute": "execute", "es
 workflow.add_edge("execute", "validate")
 workflow.add_conditional_edges("validate", validation_edge, {"learn": "learn", "retry": "retry", "escalate": "escalate"})
 
-workflow.add_edge("retry", "plan")
+workflow.add_edge("retry", "rca")
 workflow.add_edge("learn", END)
 workflow.add_edge("escalate", END)
 

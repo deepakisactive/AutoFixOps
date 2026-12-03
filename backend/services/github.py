@@ -91,19 +91,13 @@ class GitHubService:
                             all_text = []
                             for name in z.namelist():
                                 content = z.read(name).decode("utf-8", errors="ignore")
-                                if "error" in content.lower() or "fail" in content.lower():
-                                    lines = [
-                                        line
-                                        for line in content.splitlines()
-                                        if any(
-                                            kw in line.upper()
-                                            for kw in ("ERROR", "FAIL", "EXCEPTION", "TRACEBACK", "MODULENOTFOUND")
-                                        )
-                                    ]
-                                    if lines:
-                                        all_text.append(f"--- {name} ---\n" + "\n".join(lines[-25:]))
+                                low = content.lower()
+                                if any(tok in low for tok in ("error", "fail", "assert", "traceback", "exception")):
+                                    all_lines = content.splitlines()
+                                    tail = all_lines[-80:]
+                                    all_text.append(f"--- {name} ---\n" + "\n".join(tail))
                             if all_text:
-                                return "\n".join(all_text)
+                                return "\n".join(all_text)[-8000:]
                 except Exception:
                     pass
             return logs_url or f"Run {run_id} logs unavailable"
@@ -116,6 +110,48 @@ class GitHubService:
         repo = self.get_repo(repo_name, token=token)
         commits = repo.get_commits(sha=branch)
         return [{"sha": c.sha, "message": c.commit.message} for c in commits[:limit]]
+
+    def get_repo_source_context(
+        self,
+        repo_name: str,
+        branch: str = "main",
+        token: str | None = None,
+        max_files: int = 12,
+        max_total_chars: int = 12000,
+    ) -> str:
+        """Fetch source and test file contents from a branch so the LLM can diagnose & patch real code."""
+        try:
+            repo = self.get_repo(repo_name, token=token)
+            try:
+                tree = repo.get_git_tree(branch, recursive=True)
+                blobs = [
+                    item for item in tree.tree
+                    if item.type == "blob"
+                    and not any(skip in item.path for skip in ("__pycache__", ".git/", ".venv/", "node_modules/"))
+                    and item.path.endswith((".py", "requirements.txt", "pyproject.toml", "pytest.ini", "setup.cfg"))
+                ]
+            except Exception:
+                return ""
+
+            snippets: list[str] = []
+            total = 0
+            for item in blobs[:max_files]:
+                try:
+                    f = repo.get_contents(item.path, ref=branch)
+                    if isinstance(f, list):
+                        f = f[0]
+                    content = f.decoded_content.decode("utf-8", errors="ignore")[:3500]
+                    block = f"=== FILE: {item.path} ===\n{content}"
+                    if total + len(block) > max_total_chars:
+                        break
+                    snippets.append(block)
+                    total += len(block)
+                except Exception:
+                    continue
+            return "\n\n".join(snippets)
+        except Exception as e:
+            logger.debug("Could not fetch repo source context for %s@%s: %s", repo_name, branch, e)
+            return ""
 
     def create_branch(
         self, repo_name: str, base_branch: str, new_branch: str, token: str | None = None
