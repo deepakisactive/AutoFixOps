@@ -807,7 +807,7 @@ def page_about():
     st.divider()
     g1, g2 = st.columns(2)
     with g1:
-        with st.container(border=True, height=255):
+        with st.container(border=True, height=320):
             st.markdown("#### 🔐 Safety & Security Guarantees")
             st.markdown(
                 """
@@ -818,7 +818,7 @@ def page_about():
                 """
             )
     with g2:
-        with st.container(border=True, height=255):
+        with st.container(border=True, height=320):
             st.markdown("#### ⚙️ Architecture Stack")
             st.markdown(
                 """
