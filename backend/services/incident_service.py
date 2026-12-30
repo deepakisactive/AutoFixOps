@@ -8,6 +8,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.security import decrypt_repo_credentials
 from backend.models.evidence import Evidence
 from backend.models.incident import Incident
 from backend.models.repo_config import RepositoryConfig
@@ -122,7 +123,7 @@ async def create_and_dispatch_incident(
     enqueue the Celery remediation workflow.
     """
     repo_cfg = await get_repo_config(db, repository)
-    gh_token = repo_cfg.github_token if repo_cfg else None
+    gh_token, _, _ = decrypt_repo_credentials(repo_cfg)
 
     resolved_pipeline_id = resolve_pipeline_id(
         repository, branch, pipeline_id, github_token=gh_token

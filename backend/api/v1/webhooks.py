@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.core.dependencies import get_db
 from backend.core.config import settings
+from backend.core.security import decrypt_repo_credentials
 from backend.services.github import github_service
 from backend.services.incident_service import (
     create_and_dispatch_incident,
@@ -57,11 +58,8 @@ async def github_webhook(
     )
 
     repo_cfg = await get_repo_config(db, repo_name) if repo_name else None
-    effective_secret = (
-        repo_cfg.webhook_secret
-        if repo_cfg and repo_cfg.webhook_secret
-        else settings.GITHUB_WEBHOOK_SECRET
-    )
+    _, _, cfg_secret = decrypt_repo_credentials(repo_cfg)
+    effective_secret = cfg_secret if cfg_secret else settings.GITHUB_WEBHOOK_SECRET
 
     if not verify_github_signature(body, x_hub_signature_256, effective_secret):
         raise HTTPException(status_code=403, detail="Invalid webhook signature")
@@ -141,13 +139,13 @@ async def sync_latest_failed_run(
         raise HTTPException(status_code=400, detail="No repository provided or configured")
 
     repo_cfg = await get_repo_config(db, target_repo)
+    gh_token, gemini_key, _ = decrypt_repo_credentials(repo_cfg)
     if settings.GITHUB_REPO and target_repo != settings.GITHUB_REPO:
-        if not repo_cfg or not repo_cfg.github_token or not repo_cfg.gemini_api_key:
+        if not repo_cfg or not gh_token or not gemini_key:
             raise HTTPException(
                 status_code=400,
                 detail="Public repositories must be connected first with their own GitHub Token and Gemini API Key.",
             )
-    gh_token = repo_cfg.github_token if repo_cfg else None
 
     try:
         kwargs = {"token": gh_token} if gh_token else {}

@@ -1,3 +1,4 @@
+import ast
 import logging
 import subprocess
 from backend.core.config import settings
@@ -101,7 +102,7 @@ class ExecutionService:
                     f"- Source branch: `{branch}`\n"
                     f"- Target branch: `{base_branch}`\n"
                 )
-                github_service.create_pull_request(
+                pr_url = github_service.create_pull_request(
                     repo_name=repo_name,
                     title=title,
                     body=body,
@@ -109,6 +110,8 @@ class ExecutionService:
                     base=base_branch,
                     token=token,
                 )
+                if isinstance(pr_url, str) and pr_url.startswith("http"):
+                    payload["pr_url"] = pr_url
             except Exception as pe:
                 logger.debug(f"ADD_DEPENDENCY: PR creation note: {pe}")
 
@@ -163,7 +166,7 @@ class ExecutionService:
                     f"- Source branch: `{branch}`\n"
                     f"- Target branch: `{base_branch}`\n"
                 )
-                github_service.create_pull_request(
+                pr_url = github_service.create_pull_request(
                     repo_name=repo_name,
                     title=title,
                     body=body,
@@ -171,6 +174,8 @@ class ExecutionService:
                     base=base_branch,
                     token=token,
                 )
+                if isinstance(pr_url, str) and pr_url.startswith("http"):
+                    payload["pr_url"] = pr_url
                 logger.info(f"FIX_PYTEST_CONFIG: created/found PR for branch {branch}")
             except Exception as pe:
                 logger.debug(f"FIX_PYTEST_CONFIG: PR creation note: {pe}")
@@ -181,37 +186,68 @@ class ExecutionService:
             return False
 
     def _execute_update_file(self, payload: dict) -> bool:
-        """Update or create any file in the target repository on the remediation branch."""
+        """Update or create a safe, syntax-validated file in the target repository on the remediation branch."""
         branch, base_branch, repo_name = self._get_branch(payload)
         incident_id = payload.get("incident_id", "")
         token = payload.get("github_token")
         file_path = payload.get("file_path") or payload.get("path")
         content = payload.get("content", "")
-        commit_message = payload.get("commit_message") or payload.get("message", f"[AutoFixOps] Update {file_path}")
         if not file_path:
             logger.warning("UPDATE_FILE: no file_path specified in payload")
             return False
+
+        # Normalize path & enforce policy guardrails (no traversal, no test-masking edits)
+        raw_path = file_path.strip().replace("\\", "/")
+        if not raw_path or ".." in raw_path.split("/"):
+            logger.warning("UPDATE_FILE: blocked unsafe path traversal '%s'", file_path)
+            return False
+        norm_path = raw_path
+        while norm_path.startswith("./"):
+            norm_path = norm_path[2:]
+        norm_path = norm_path.lstrip("/")
+        if not norm_path:
+            logger.warning("UPDATE_FILE: empty path after normalization '%s'", file_path)
+            return False
+        low_path = norm_path.lower()
+        if (
+            low_path.startswith("tests/")
+            or low_path.startswith("test_")
+            or "/test_" in low_path
+            or low_path.endswith("_test.py")
+        ):
+            logger.warning("UPDATE_FILE: blocked modification to test file '%s' to prevent test-masking", norm_path)
+            return False
+
+        # Validate Python syntax via AST before touching the repository
+        if low_path.endswith(".py"):
+            try:
+                ast.parse(content, filename=norm_path)
+            except SyntaxError as se:
+                logger.error("UPDATE_FILE: AST syntax validation failed for '%s': %s", norm_path, se)
+                return False
+
+        commit_message = payload.get("commit_message") or payload.get("message", f"[AutoFixOps] Update {norm_path}")
         from backend.services.github import github_service
         try:
             github_service.create_branch(repo_name, base_branch, branch, token=token)
 
-            if file_path == "requirements.txt" and "pytest" not in content.lower():
+            if norm_path == "requirements.txt" and "pytest" not in content.lower():
                 content = "pytest>=8.0.0\n" + content
 
-            github_service.update_file_content(repo_name, file_path, content, commit_message, branch, base_branch, token=token)
-            logger.info(f"UPDATE_FILE: updated {file_path} in {repo_name} on branch {branch}")
+            github_service.update_file_content(repo_name, norm_path, content, commit_message, branch, base_branch, token=token)
+            logger.info(f"UPDATE_FILE: updated {norm_path} in {repo_name} on branch {branch}")
 
             try:
-                title = f"[AutoFixOps] Update {file_path}"
+                title = f"[AutoFixOps] Update {norm_path}"
                 if incident_id:
                     title += f" (Incident {incident_id[:8]})"
                 body = (
                     f"AutoFixOps automated file update: {commit_message}\n\n"
-                    f"- Modified file: `{file_path}`\n"
+                    f"- Modified file: `{norm_path}`\n"
                     f"- Source branch: `{branch}`\n"
                     f"- Target branch: `{base_branch}`\n"
                 )
-                github_service.create_pull_request(
+                pr_url = github_service.create_pull_request(
                     repo_name=repo_name,
                     title=title,
                     body=body,
@@ -219,6 +255,8 @@ class ExecutionService:
                     base=base_branch,
                     token=token,
                 )
+                if isinstance(pr_url, str) and pr_url.startswith("http"):
+                    payload["pr_url"] = pr_url
             except Exception as pe:
                 logger.debug(f"UPDATE_FILE: PR creation note: {pe}")
 
@@ -240,6 +278,8 @@ class ExecutionService:
                 base=base_branch,
                 token=token,
             )
+            if isinstance(url, str) and url.startswith("http"):
+                payload["pr_url"] = url
             logger.info(f"CREATE_PULL_REQUEST: PR ready at {url}")
             return True
         except Exception as e:

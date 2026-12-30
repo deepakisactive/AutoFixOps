@@ -16,8 +16,8 @@ def _iid(state: IncidentState) -> str:
     return state.get("incident_id", "unknown")
 
 
-async def _set_db_status(incident_id: str, status: str) -> None:
-    """Update incident status in PostgreSQL directly during workflow execution."""
+async def _set_db_status(incident_id: str, status: str, retry_count: int | None = None) -> None:
+    """Update incident status (and optional retry_count) in PostgreSQL directly during workflow execution."""
     if not incident_id or incident_id == "unknown":
         return
     try:
@@ -25,11 +25,15 @@ async def _set_db_status(incident_id: str, status: str) -> None:
         from sqlalchemy import update
         from backend.models.incident import Incident
 
+        values = {"status": status}
+        if retry_count is not None:
+            values["retry_count"] = retry_count
+
         async with get_db_session() as session:
             await session.execute(
                 update(Incident)
                 .where(Incident.id == _uuid.UUID(incident_id))
-                .values(status=status)
+                .values(**values)
             )
             await session.commit()
             logger.info(f"[{incident_id}] DB status set to: {status}")
@@ -66,10 +70,13 @@ async def _save_actions_to_db(incident_id: str, actions: list, success: bool) ->
         from backend.models.action import Action
         async with get_db_session() as session:
             for a in actions:
+                clean_payload = {
+                    k: v for k, v in (a.payload or {}).items() if k != "github_token"
+                }
                 action = Action(
                     incident_id=_uuid.UUID(incident_id),
                     action_type=a.action_type,
-                    payload=a.payload,
+                    payload=clean_payload,
                     status="COMPLETED" if success else "FAILED",
                     executed_at=datetime.now(timezone.utc),
                 )
@@ -334,7 +341,28 @@ async def validate_node(state: IncidentState):
         return {"validation_result": val}
 
     branch = state.get("branch") or f"autofixops/fix-{_iid(state)[:8]}"
+    base_branch = state.get("base_branch") or "main"
     repo_name = state.get("repository") or "deepakisactive/Test-AutoFixOps"
+
+    # Fast-fail if branch has zero commits ahead of base_branch so we don't wait 90s for a CI run that won't trigger
+    if exec_res is not None:
+        try:
+            from backend.services.github import github_service
+            has_diff = github_service.has_branch_diff(
+                repo_name, base_branch, branch, token=state.get("github_token")
+            )
+            if has_diff is False:
+                from backend.agents.schemas import ValidationResult
+                msg = (
+                    f"No new commits were pushed to '{branch}' vs '{base_branch}' (target file already matched). "
+                    f"Propose a different code change or verify if '{base_branch}' already passes."
+                )
+                logger.warning(f"[{_iid(state)}] NODE: validate — {msg}")
+                val = ValidationResult(is_resolved=False, details=msg)
+                await _save_validation_to_db(_iid(state), False)
+                return {"validation_result": val}
+        except Exception as de:
+            logger.debug(f"[{_iid(state)}] NODE: validate — diff check skipped: {de}")
 
     try:
         # Give GitHub Actions time to pick up the new push / PR
@@ -403,7 +431,7 @@ async def escalate_node(state: IncidentState):
 async def retry_node(state: IncidentState):
     new_count = state.get("retry_count", 0) + 1
     logger.warning(f"[{_iid(state)}] NODE: retry — attempt {new_count}")
-    await _set_db_status(_iid(state), "RETRY")
+    await _set_db_status(_iid(state), "RETRY", retry_count=new_count)
     vr = state.get("validation_result")
     new_evidence = state.get("evidence", "")
     if vr and getattr(vr, "details", None):

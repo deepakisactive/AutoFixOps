@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.core.dependencies import get_db, get_current_active_user, RoleChecker
 from backend.core.config import settings
+from backend.core.security import decrypt_repo_credentials
 from backend.schemas.incident import IncidentCreate, IncidentRead, IncidentUpdate
 from backend.models.incident import Incident
 from backend.models.evidence import Evidence
@@ -15,6 +17,7 @@ from backend.services.github import github_service
 from backend.services.incident_service import (
     collect_evidence,
     create_and_dispatch_incident,
+    get_repo_config,
 )
 import backend.workers.worker as worker_module
 import uuid
@@ -25,6 +28,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 incident_repo = BaseRepository[Incident, IncidentCreate, IncidentUpdate](Incident)
 allow_write = RoleChecker(["ADMIN", "ENGINEER", "AGENT"])
+
+
+def _calc_duration_seconds(inc: Incident) -> int:
+    created = inc.created_at
+    if not created:
+        return 0
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if inc.status in ("RESOLVED", "ESCALATED") and inc.updated_at:
+        end = inc.updated_at
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+    else:
+        end = datetime.now(timezone.utc)
+    return max(1, int((end - created).total_seconds()))
 
 
 @router.get("/github/runs")
@@ -49,15 +67,87 @@ async def list_failed_github_runs(
         raise HTTPException(status_code=502, detail=f"GitHub API error: {e}")
 
 
+@router.get("/analytics/summary")
+async def get_analytics_summary(
+    repository: str | None = Query(None, description="Optional owner/repo filter"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return aggregate KPI metrics, MTTR, failure category counts, and recent run durations."""
+    query = select(Incident).where(Incident.is_deleted == False)
+    if repository:
+        query = query.where(Incident.repository == repository.strip())
+    query = query.order_by(Incident.created_at.desc())
+    inc_res = await db.execute(query)
+    incidents = list(inc_res.scalars().all())
+
+    total = len(incidents)
+    resolved_incs = [i for i in incidents if i.status == "RESOLVED"]
+    escalated_incs = [i for i in incidents if i.status == "ESCALATED"]
+    resolved = len(resolved_incs)
+    escalated = len(escalated_incs)
+    active = total - resolved - escalated
+    resolution_rate = int((resolved / total) * 100) if total > 0 else 0
+
+    resolved_durations = [_calc_duration_seconds(i) for i in resolved_incs if i.created_at and i.updated_at]
+    avg_resolution_seconds = (
+        int(sum(resolved_durations) / len(resolved_durations)) if resolved_durations else None
+    )
+
+    failure_categories: dict[str, int] = {}
+    if incidents:
+        inc_ids = [i.id for i in incidents]
+        a_res = await db.execute(
+            select(Analysis)
+            .where(Analysis.incident_id.in_(inc_ids))
+            .order_by(Analysis.created_at.asc())
+        )
+        latest_cat: dict[uuid.UUID, str] = {}
+        for a in a_res.scalars().all():
+            latest_cat[a.incident_id] = a.failure_type or "UNKNOWN_FAILURE"
+        for cat in latest_cat.values():
+            failure_categories[cat] = failure_categories.get(cat, 0) + 1
+
+    recent_runs = [
+        {
+            "pipeline_id": i.pipeline_id,
+            "status": i.status,
+            "duration_seconds": _calc_duration_seconds(i),
+            "created_at": i.created_at.isoformat() if i.created_at else None,
+        }
+        for i in incidents[:10]
+    ]
+
+    return {
+        "total": total,
+        "active": active,
+        "resolved": resolved,
+        "escalated": escalated,
+        "resolution_rate": resolution_rate,
+        "avg_resolution_seconds": avg_resolution_seconds,
+        "failure_categories": failure_categories,
+        "recent_runs": recent_runs,
+    }
+
+
 @router.post("/", response_model=IncidentRead, status_code=201)
 async def create_incident(
     incident_in: IncidentCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(allow_write),
 ):
+    repo_name = incident_in.repository.strip()
+    if settings.GITHUB_REPO and repo_name != settings.GITHUB_REPO:
+        repo_cfg = await get_repo_config(db, repo_name)
+        gh_token, gemini_key, _ = decrypt_repo_credentials(repo_cfg)
+        if not repo_cfg or not gh_token or not gemini_key:
+            raise HTTPException(
+                status_code=400,
+                detail="External repositories must be connected first with their own GitHub Token and Gemini API Key.",
+            )
+
     incident, _ = await create_and_dispatch_incident(
         db=db,
-        repository=incident_in.repository,
+        repository=repo_name,
         branch=incident_in.branch,
         pipeline_id=incident_in.pipeline_id,
         severity=incident_in.severity,
@@ -76,7 +166,14 @@ async def list_incidents(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    return await incident_repo.get_all(db, skip=skip, limit=limit)
+    result = await db.execute(
+        select(Incident)
+        .where(Incident.is_deleted == False)
+        .order_by(Incident.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
 
 
 @router.get("/{incident_id}", response_model=IncidentRead)
@@ -96,18 +193,55 @@ async def get_incident_details(
     incident_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
-    """Return full incident metadata along with persisted AI analyses, actions, and CI validations."""
+    """Return full incident metadata, AI analyses, sanitized actions, CI validations, PR link, and logs."""
     incident = await incident_repo.get(db, incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    analyses_res = await db.execute(select(Analysis).where(Analysis.incident_id == incident_id))
-    actions_res = await db.execute(select(Action).where(Action.incident_id == incident_id))
-    vals_res = await db.execute(select(Validation).where(Validation.incident_id == incident_id))
+    analyses_res = await db.execute(
+        select(Analysis).where(Analysis.incident_id == incident_id).order_by(Analysis.created_at.asc())
+    )
+    actions_res = await db.execute(
+        select(Action).where(Action.incident_id == incident_id).order_by(Action.created_at.asc())
+    )
+    vals_res = await db.execute(
+        select(Validation).where(Validation.incident_id == incident_id).order_by(Validation.created_at.asc())
+    )
+    ev_res = await db.execute(
+        select(Evidence).where(Evidence.incident_id == incident_id).order_by(Evidence.created_at.asc())
+    )
+
+    actions_list = list(actions_res.scalars().all())
+    serialized_actions = []
+    pr_url = None
+    for act in actions_list:
+        clean_payload = {
+            k: v for k, v in (act.payload or {}).items() if k != "github_token"
+        }
+        if isinstance(clean_payload.get("pr_url"), str) and clean_payload["pr_url"].startswith("http"):
+            pr_url = clean_payload["pr_url"]
+        serialized_actions.append(
+            {
+                "id": str(act.id),
+                "action_type": act.action_type,
+                "payload": clean_payload,
+                "status": act.status,
+                "executed_at": act.executed_at.isoformat() if act.executed_at else None,
+            }
+        )
+
+    ev_chunks = []
+    for ev in ev_res.scalars().all():
+        if isinstance(ev.data, dict) and ev.data.get("text"):
+            ev_chunks.append(str(ev.data["text"]))
+    evidence_logs = "\n\n".join(ev_chunks)[-6000:] if ev_chunks else ""
 
     return {
         "incident": IncidentRead.model_validate(incident),
         "fix_branch": f"autofixops/fix-{str(incident.id)[:8]}",
+        "pr_url": pr_url,
+        "duration_seconds": _calc_duration_seconds(incident),
+        "evidence_logs": evidence_logs,
         "analyses": [
             {
                 "id": str(a.id),
@@ -119,16 +253,7 @@ async def get_incident_details(
             }
             for a in analyses_res.scalars().all()
         ],
-        "actions": [
-            {
-                "id": str(act.id),
-                "action_type": act.action_type,
-                "payload": act.payload,
-                "status": act.status,
-                "executed_at": act.executed_at.isoformat() if act.executed_at else None,
-            }
-            for act in actions_res.scalars().all()
-        ],
+        "actions": serialized_actions,
         "validations": [
             {
                 "id": str(v.id),
@@ -156,8 +281,14 @@ async def retry_incident(
         db, db_obj=incident,
         obj_in={"status": "RETRY", "retry_count": incident.retry_count + 1},
     )
+    repo_cfg = await get_repo_config(db, incident.repository)
+    gh_token, _, _ = decrypt_repo_credentials(repo_cfg)
     evidence = collect_evidence(
-        incident.repository, incident.branch, incident.pipeline_id, incident.severity
+        incident.repository,
+        incident.branch,
+        incident.pipeline_id,
+        incident.severity,
+        github_token=gh_token,
     )
     try:
         ev_record = Evidence(

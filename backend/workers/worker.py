@@ -55,11 +55,13 @@ async def _get_incident_meta(incident_id: str) -> tuple[str, str, str | None, st
                     )
                 )
                 cfg = cfg_res.scalars().first()
+                from backend.core.security import decrypt_repo_credentials
+                gh_token, gemini_key, _ = decrypt_repo_credentials(cfg)
                 return (
                     inc.repository,
                     inc.branch,
-                    cfg.github_token if cfg else None,
-                    cfg.gemini_api_key if cfg else None,
+                    gh_token,
+                    gemini_key,
                 )
     except Exception:
         pass

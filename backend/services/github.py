@@ -233,5 +233,24 @@ class GitHubService:
         logger.info(f"Created fresh PR #{pr.number} ({head} -> {base}): {pr.html_url}")
         return pr.html_url
 
+    def has_branch_diff(
+        self,
+        repo_name: str,
+        base_branch: str,
+        head_branch: str,
+        token: str | None = None,
+    ) -> bool:
+        """Return True if head_branch is ahead of base_branch; True on API error to avoid false negatives."""
+        try:
+            repo = self.get_repo(repo_name, token=token)
+            comparison = repo.compare(base_branch, head_branch)
+            ahead_by = getattr(comparison, "ahead_by", None)
+            if isinstance(ahead_by, int):
+                return ahead_by > 0
+            return True
+        except Exception as e:
+            logger.debug("Could not compare %s...%s in %s: %s", base_branch, head_branch, repo_name, e)
+            return True
+
 
 github_service = GitHubService()

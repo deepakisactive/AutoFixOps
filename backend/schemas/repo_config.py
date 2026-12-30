@@ -9,6 +9,7 @@ class RepoConfigCreate(BaseModel):
     github_token: str = Field(..., min_length=1, description="GitHub PAT with repo & workflow scope")
     gemini_api_key: str = Field(..., min_length=1, description="Your Google Gemini API key")
     webhook_secret: str | None = Field(None, description="Optional webhook secret (auto-generated if omitted)")
+    verify_credentials: bool = Field(False, description="Validate GitHub access and Gemini API key before saving")
 
 
 class RepoConfigRead(BaseModel):

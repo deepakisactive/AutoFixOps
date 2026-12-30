@@ -1,0 +1,187 @@
+"""Unit tests covering Option B security, guardrails, analytics, and validation improvements."""
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+import pytest
+
+from backend.core.security import decrypt_secret, encrypt_secret
+from backend.services.execution_service import ExecutionService
+
+
+class TestSecretEncryption:
+    def test_encrypt_decrypt_roundtrip_and_idempotency(self):
+        raw = "github_pat_example_secret_123"
+        enc = encrypt_secret(raw)
+        assert enc is not None and enc != raw
+        assert enc.startswith("enc:v1:")
+        # Idempotent
+        assert encrypt_secret(enc) == enc
+        assert decrypt_secret(enc) == raw
+
+    def test_decrypt_plaintext_legacy_fallback(self):
+        assert decrypt_secret("plain_legacy_token") == "plain_legacy_token"
+        assert decrypt_secret(None) is None
+        assert encrypt_secret("") == ""
+
+
+class TestExecutionGuardrails:
+    @pytest.fixture
+    def exec_svc(self):
+        return ExecutionService()
+
+    @patch("backend.services.github.github_service")
+    def test_blocks_test_file_modification(self, mock_gh, exec_svc):
+        ok = exec_svc._execute_update_file({
+            "file_path": "tests/test_app.py",
+            "content": "def test_ok(): assert True\n",
+            "repository": "owner/repo",
+        })
+        assert ok is False
+        mock_gh.update_file_content.assert_not_called()
+
+    @patch("backend.services.github.github_service")
+    def test_blocks_path_traversal(self, mock_gh, exec_svc):
+        ok = exec_svc._execute_update_file({
+            "file_path": "../secret.py",
+            "content": "x = 1\n",
+            "repository": "owner/repo",
+        })
+        assert ok is False
+        mock_gh.update_file_content.assert_not_called()
+
+    @patch("backend.services.github.github_service")
+    def test_blocks_invalid_python_syntax(self, mock_gh, exec_svc):
+        ok = exec_svc._execute_update_file({
+            "file_path": "app/main.py",
+            "content": "def broken(:\n    return 1\n",
+            "repository": "owner/repo",
+        })
+        assert ok is False
+        mock_gh.update_file_content.assert_not_called()
+
+    @patch("backend.services.github.github_service")
+    def test_valid_update_file_captures_pr_url(self, mock_gh, exec_svc):
+        mock_gh.create_pull_request.return_value = "https://github.com/owner/repo/pull/42"
+        payload = {
+            "file_path": "app/main.py",
+            "content": "def add(a, b):\n    return a + b\n",
+            "repository": "owner/repo",
+        }
+        ok = exec_svc._execute_update_file(payload)
+        assert ok is True
+        assert payload["pr_url"] == "https://github.com/owner/repo/pull/42"
+
+
+class TestOptionBEndpoints:
+    @pytest.mark.asyncio
+    async def test_incidents_sorted_desc_and_analytics_summary(self, client):
+        with patch("backend.services.incident_service.github_service"):
+            r1 = client.post(
+                "/api/v1/incidents/",
+                json={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main", "pipeline_id": "1001"},
+            )
+            r2 = client.post(
+                "/api/v1/incidents/",
+                json={"repository": "deepakisactive/Test-AutoFixOps", "branch": "main", "pipeline_id": "1002"},
+            )
+        assert r1.status_code == 201 and r2.status_code == 201
+        id1, id2 = r1.json()["id"], r2.json()["id"]
+
+        listed = client.get("/api/v1/incidents/").json()
+        ids = [i["id"] for i in listed]
+        assert ids.index(id2) < ids.index(id1)
+
+        summary = client.get(
+            "/api/v1/incidents/analytics/summary",
+            params={"repository": "deepakisactive/Test-AutoFixOps"},
+        )
+        assert summary.status_code == 200
+        s = summary.json()
+        assert s["total"] >= 2
+        assert "avg_resolution_seconds" in s
+        assert "failure_categories" in s
+        assert isinstance(s["recent_runs"], list)
+
+        det = client.get(f"/api/v1/incidents/{id2}/details")
+        assert det.status_code == 200
+        d = det.json()
+        assert "evidence_logs" in d
+        assert "pr_url" in d
+        assert isinstance(d["duration_seconds"], int)
+
+    @pytest.mark.asyncio
+    async def test_external_repo_guard_on_create_incident(self, client):
+        with patch("backend.api.v1.incidents.settings") as mock_settings:
+            mock_settings.GITHUB_REPO = "deepakisactive/Test-AutoFixOps"
+            resp = client.post(
+                "/api/v1/incidents/",
+                json={"repository": "random/other-repo", "branch": "main", "pipeline_id": "999"},
+            )
+            assert resp.status_code == 400
+            assert "connected first" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_repo_verify_endpoint(self, client):
+        mock_repo = MagicMock()
+        mock_repo.permissions.push = True
+        mock_repo.get_branch.return_value = MagicMock()
+        mock_resp = MagicMock(status_code=200)
+
+        with patch("backend.api.v1.repos.github_service") as mock_gh, \
+             patch("backend.api.v1.repos.httpx.get", return_value=mock_resp):
+            mock_gh.get_repo.return_value = mock_repo
+            ok = client.post(
+                "/api/v1/repos/verify",
+                json={
+                    "repository": "alice/demo",
+                    "default_branch": "main",
+                    "github_token": "ghp_tok",
+                    "gemini_api_key": "AIza_key",
+                },
+            )
+            assert ok.status_code == 200
+            assert ok.json()["push_access"] is True
+            assert ok.json()["gemini_valid"] is True
+
+        # Reject invalid Gemini key
+        bad_resp = MagicMock(status_code=401)
+        with patch("backend.api.v1.repos.github_service") as mock_gh, \
+             patch("backend.api.v1.repos.httpx.get", return_value=bad_resp):
+            mock_gh.get_repo.return_value = mock_repo
+            bad = client.post(
+                "/api/v1/repos/verify",
+                json={
+                    "repository": "alice/demo",
+                    "default_branch": "main",
+                    "github_token": "ghp_tok",
+                    "gemini_api_key": "bad_key",
+                },
+            )
+            assert bad.status_code == 400
+            assert "Gemini" in bad.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_validate_node_fast_fails_on_zero_diff(self):
+        from backend.workflows.graph import validate_node
+        from backend.agents.schemas import ExecutionResult
+        from backend.workflows.state import IncidentState
+
+        state = IncidentState(
+            incident_id="test-zero",
+            evidence="",
+            classification=None,
+            root_cause=None,
+            remediation_plan=None,
+            safety_validation=None,
+            execution_result=ExecutionResult(success=True, logs="ok"),
+            validation_result=None,
+            learning_result=None,
+            retry_count=0,
+            status="EXECUTING",
+            branch="autofixops/fix-zero",
+            base_branch="main",
+            repository="owner/repo",
+        )
+        with patch("backend.services.github.github_service.has_branch_diff", return_value=False):
+            res = await validate_node(state)
+        assert res["validation_result"].is_resolved is False
+        assert "No new commits" in res["validation_result"].details
