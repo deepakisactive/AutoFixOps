@@ -33,11 +33,19 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .block-container { padding-top: 1.4rem; padding-bottom: 2rem; max-width: 1240px; }
+    .block-container { padding-top: 4.2rem; padding-bottom: 2rem; max-width: 1240px; }
     .brand-title { font-size: 1.55rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0; }
     .brand-sub { font-size: 0.82rem; color: #94A3B8; margin-bottom: 1rem; }
     .page-header { font-size: 1.85rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
     .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.25rem; }
+    .tracker-title {
+        font-size: 1.18rem; font-weight: 700; color: inherit;
+        line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+    }
+    .tracker-title code {
+        font-size: 0.92rem; padding: 2px 6px; border-radius: 5px;
+        background: rgba(148, 163, 184, 0.16);
+    }
 
     .badge {
         display: inline-block; padding: 3px 10px; border-radius: 999px;
@@ -66,6 +74,7 @@ def _init_session():
         "demo_tracked_id": None,
         "public_tracked_id": None,
         "last_connected_repo": None,
+        "sync_notice": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -207,9 +216,11 @@ def render_live_tracker(incident_id: str, session_key: str):
     steps_done = STATUS_STEP_MAP.get(current_status, 1)
 
     with st.container(border=True):
-        h1, h2 = st.columns([4.5, 1], vertical_alignment="center")
+        h1, h2 = st.columns([5.5, 1], vertical_alignment="center")
         h1.markdown(
-            f"### Live Tracker · `{repo_name}` · Run `{run_id}` {_status_badge(current_status)}",
+            f'<div class="tracker-title"><span>Live Tracker ·</span>'
+            f'<code>{repo_name}</code><span>· Run</span>'
+            f'<code>{run_id}</code>{_status_badge(current_status)}</div>',
             unsafe_allow_html=True,
         )
         if h2.button("Close", key=f"{session_key}_close_{incident_id}", use_container_width=True):
@@ -255,7 +266,7 @@ def render_live_tracker(incident_id: str, session_key: str):
                 else:
                     state_label, state_cls, bar_val = f"⏸ Pending ({est_time})", "step-wait", 0.0
 
-                c1, c2, c3, c4 = st.columns([0.5, 4.5, 3, 2], vertical_alignment="center")
+                c1, c2, c3, c4 = st.columns([0.4, 5.4, 2.5, 1.7], vertical_alignment="center")
                 c1.markdown(f"**{icon}**")
                 c2.markdown(f"**{step_num}. {name}** <span class='eta-pill'>{est_time}</span> — {desc}", unsafe_allow_html=True)
                 c3.progress(bar_val)
@@ -345,6 +356,9 @@ def render_sidebar():
 # Page 1: Live Demo (Host Webhook Repo — Zero Input Required)
 # ─────────────────────────────────────────────
 def page_demo():
+    if st.session_state.sync_notice:
+        st.toast(st.session_state.sync_notice, icon="ℹ️")
+        st.session_state.sync_notice = None
     st.markdown('<div class="page-header">Live Demo · Automated Webhook Pipeline</div>', unsafe_allow_html=True)
     st.markdown(
         f'<div class="page-sub">Automatic GitHub webhook monitoring for <a href="https://github.com/{DEMO_REPO}" target="_blank"><code>{DEMO_REPO}</code></a> — zero manual input required.</div>',
@@ -376,6 +390,7 @@ def page_demo():
             s_code, s_body = api_post(f"/api/v1/webhooks/github/sync?repository={DEMO_REPO}&branch=main")
         if s_code == 202 and isinstance(s_body, dict) and s_body.get("incident_id"):
             st.session_state.demo_tracked_id = s_body["incident_id"]
+            st.session_state.sync_notice = s_body.get("message")
             st.rerun()
         else:
             st.info((s_body or {}).get("message", f"Sync response: {s_code}"))
@@ -418,6 +433,9 @@ def page_demo():
 # Page 2: Run on Your Repo (Public Users — Own Keys Required)
 # ─────────────────────────────────────────────
 def page_public():
+    if st.session_state.sync_notice:
+        st.toast(st.session_state.sync_notice, icon="ℹ️")
+        st.session_state.sync_notice = None
     webhook_url = _get_webhook_url()
     st.markdown('<div class="page-header">Run AutoFixOps on Your Repository</div>', unsafe_allow_html=True)
     st.markdown(
@@ -499,6 +517,7 @@ def page_public():
                     )
                 if s_code == 202 and isinstance(s_body, dict) and s_body.get("incident_id"):
                     st.session_state.public_tracked_id = s_body["incident_id"]
+                    st.session_state.sync_notice = s_body.get("message")
                     st.rerun()
                 else:
                     st.info((s_body or {}).get("message", f"Sync returned HTTP {s_code}"))
