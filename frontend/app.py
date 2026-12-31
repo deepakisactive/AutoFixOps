@@ -37,101 +37,132 @@ st.set_page_config(
 st.markdown("""
 <style>
     .block-container { padding-top: 4.2rem; padding-bottom: 2.5rem; max-width: 1240px; }
-    .brand-title { font-size: 1.55rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0; }
-    .brand-sub { font-size: 0.82rem; color: #94A3B8; margin-bottom: 1rem; }
-    .page-header { font-size: 1.85rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
-    .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.05rem; }
+    .brand-title {
+        font-size: 1.58rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0;
+        background: linear-gradient(90deg, #F8FAFC 0%, #818CF8 55%, #38BDF8 100%);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .brand-sub { font-size: 0.80rem; color: #94A3B8; margin-bottom: 1.05rem; }
+    .page-header {
+        font-size: 1.9rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0.15rem;
+        color: #F8FAFC;
+        background: linear-gradient(90deg, #F8FAFC 0%, #A5B4FC 55%, #38BDF8 100%);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .page-sub { font-size: 0.94rem; color: #94A3B8; margin-bottom: 1.05rem; }
+    .live-pill {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 3px 10px; border-radius: 999px; font-size: 0.70rem; font-weight: 700;
+        letter-spacing: 0.06em; text-transform: uppercase;
+        background: rgba(16, 185, 129, 0.14); color: #34D399;
+        border: 1px solid rgba(16, 185, 129, 0.35); margin-bottom: 0.45rem;
+    }
 
-    /* Responsive bordered KPI grid (zero ellipsis truncation at 1026px or 1440px) */
+    /* Responsive dark glassmorphic KPI cards with colourful accents */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-        gap: 0.7rem;
-        margin: 0.4rem 0 1.1rem 0;
+        gap: 0.75rem;
+        margin: 0.45rem 0 1.15rem 0;
     }
     .kpi-box {
-        border: 1px solid rgba(148, 163, 184, 0.25);
-        border-radius: 10px;
-        padding: 0.75rem 0.9rem;
-        background: rgba(148, 163, 184, 0.06);
-        border-top: 3px solid #2563EB;
+        border: 1px solid rgba(148, 163, 184, 0.20);
+        border-radius: 12px;
+        padding: 0.8rem 0.95rem;
+        background: linear-gradient(180deg, rgba(30, 41, 59, 0.88) 0%, rgba(15, 23, 42, 0.92) 100%);
+        border-top: 3px solid #6366F1;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
     }
-    .kpi-box.green   { border-top-color: #22C55E; }
-    .kpi-box.red     { border-top-color: #EF4444; }
-    .kpi-box.amber   { border-top-color: #F59E0B; }
     .kpi-box.cyan    { border-top-color: #06B6D4; }
+    .kpi-box.green   { border-top-color: #22C55E; }
+    .kpi-box.red     { border-top-color: #F43F5E; }
     .kpi-box.emerald { border-top-color: #10B981; }
+    .kpi-box.amber   { border-top-color: #F59E0B; }
     .kpi-lbl {
-        font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
-        letter-spacing: 0.04em; color: #94A3B8; margin-bottom: 0.25rem;
+        font-size: 0.70rem; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.05em; color: #94A3B8; margin-bottom: 0.28rem;
         white-space: nowrap;
     }
     .kpi-val {
-        font-size: 1.62rem; font-weight: 700; color: inherit;
+        font-size: 1.65rem; font-weight: 800; color: #F8FAFC;
         line-height: 1.15; white-space: nowrap;
     }
+    .kpi-box.cyan .kpi-val    { color: #67E8F9; }
+    .kpi-box.green .kpi-val   { color: #4ADE80; }
+    .kpi-box.red .kpi-val     { color: #FB7185; }
+    .kpi-box.emerald .kpi-val { color: #34D399; }
+    .kpi-box.amber .kpi-val   { color: #FCD34D; }
 
     .tracker-title {
-        font-size: 1.06rem; font-weight: 700; color: inherit;
+        font-size: 1.06rem; font-weight: 700; color: #F8FAFC;
         line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.38rem;
     }
     .tracker-title code {
-        font-size: 0.88rem; padding: 2px 6px; border-radius: 5px;
-        background: rgba(148, 163, 184, 0.16);
+        font-size: 0.87rem; padding: 2px 7px; border-radius: 6px;
+        background: rgba(99, 102, 241, 0.18); color: #C7D2FE;
+        border: 1px solid rgba(99, 102, 241, 0.30);
     }
 
     .badge {
         display: inline-block; padding: 3px 10px; border-radius: 999px;
-        font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+        font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em;
+        white-space: nowrap;
     }
-    .badge-resolved  { background: #DCFCE7; color: #166534; }
-    .badge-escalated { background: #FEE2E2; color: #991B1B; }
-    .badge-active    { background: #DBEAFE; color: #1E40AF; }
-    .badge-retry     { background: #FEF3C7; color: #92400E; }
+    .badge-resolved  { background: rgba(16, 185, 129, 0.18); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.42); }
+    .badge-escalated { background: rgba(244, 63, 94, 0.18);  color: #FB7185; border: 1px solid rgba(244, 63, 94, 0.42); }
+    .badge-active    { background: rgba(56, 189, 248, 0.18); color: #7DD3FC; border: 1px solid rgba(56, 189, 248, 0.42); }
+    .badge-retry     { background: rgba(245, 158, 11, 0.18); color: #FCD34D; border: 1px solid rgba(245, 158, 11, 0.42); }
 
     .dur-pill {
         display: inline-block; padding: 2px 9px; border-radius: 999px;
         font-size: 0.74rem; font-weight: 600;
-        background: rgba(148, 163, 184, 0.18); color: inherit;
+        background: rgba(56, 189, 248, 0.14); color: #7DD3FC;
+        border: 1px solid rgba(56, 189, 248, 0.28);
         white-space: nowrap;
     }
     .pr-link {
         display: inline-block; padding: 2px 9px; border-radius: 999px;
         font-size: 0.74rem; font-weight: 600; text-decoration: none;
-        background: rgba(37, 99, 235, 0.16); color: #60A5FA;
+        background: rgba(99, 102, 241, 0.22); color: #A5B4FC;
+        border: 1px solid rgba(99, 102, 241, 0.40);
         white-space: nowrap;
     }
     .check-pill {
         display: inline-block; padding: 4px 10px; border-radius: 999px;
         font-size: 0.75rem; font-weight: 600; margin: 0.15rem 0.3rem 0.15rem 0;
     }
-    .check-pass { background: rgba(34, 197, 94, 0.16); color: #22C55E; border: 1px solid rgba(34, 197, 94, 0.35); }
-    .check-fail { background: rgba(239, 68, 68, 0.16); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .check-pass { background: rgba(16, 185, 129, 0.16); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.38); }
+    .check-fail { background: rgba(244, 63, 94, 0.16); color: #FB7185; border: 1px solid rgba(244, 63, 94, 0.38); }
 
-    .step-done   { color: #16A34A; font-weight: 600; font-size: 0.85rem; }
-    .step-active { color: #2563EB; font-weight: 600; font-size: 0.85rem; }
-    .step-fail   { color: #DC2626; font-weight: 600; font-size: 0.85rem; }
-    .step-wait   { color: #94A3B8; font-size: 0.85rem; }
-    .eta-pill    { background: rgba(148, 163, 184, 0.18); color: inherit; padding: 2px 8px; border-radius: 999px; font-size: 0.73rem; font-weight: 500; }
+    .step-done   { color: #34D399; font-weight: 600; font-size: 0.85rem; }
+    .step-active { color: #38BDF8; font-weight: 600; font-size: 0.85rem; }
+    .step-fail   { color: #FB7185; font-weight: 600; font-size: 0.85rem; }
+    .step-wait   { color: #64748B; font-size: 0.85rem; }
+    .eta-pill    { background: rgba(148, 163, 184, 0.16); color: #CBD5E1; padding: 2px 8px; border-radius: 999px; font-size: 0.73rem; font-weight: 500; }
 
     .sb-stat {
         display: flex; justify-content: space-between; align-items: center;
-        font-size: 0.81rem; padding: 0.25rem 0; color: inherit;
+        font-size: 0.81rem; padding: 0.28rem 0; color: #E2E8F0;
     }
     .sb-stat span:first-child { color: #94A3B8; }
-    .sb-stat code { font-size: 0.76rem; }
+    .sb-stat code {
+        font-size: 0.75rem; background: rgba(99, 102, 241, 0.18); color: #C7D2FE;
+        padding: 1px 6px; border-radius: 5px;
+    }
     .sb-live-dot {
         display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-        background: #22C55E; margin-right: 6px; vertical-align: middle;
+        background: #10B981; box-shadow: 0 0 8px #10B981;
+        margin-right: 6px; vertical-align: middle;
     }
 
-    /* Theme-aware LangGraph architecture flowchart */
+    /* Sleek dark LangGraph architecture flowchart */
     .flow-wrap {
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 12px;
-        padding: 1.15rem 1.25rem;
-        background: rgba(148, 163, 184, 0.06);
+        border: 1px solid rgba(99, 102, 241, 0.28);
+        border-radius: 14px;
+        padding: 1.2rem 1.3rem;
+        background: linear-gradient(180deg, rgba(17, 24, 39, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%);
         margin-bottom: 1rem;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
     }
     .flow-row {
         display: flex; flex-wrap: nowrap; align-items: stretch;
@@ -139,40 +170,40 @@ st.markdown("""
     }
     .flow-node {
         flex: 1 1 0;
-        border: 1px solid rgba(148, 163, 184, 0.30);
+        border: 1px solid rgba(148, 163, 184, 0.28);
         border-radius: 10px;
-        padding: 0.65rem 0.7rem;
-        background: rgba(148, 163, 184, 0.10);
+        padding: 0.68rem 0.7rem;
+        background: rgba(30, 41, 59, 0.78);
         text-align: center;
-        color: inherit;
+        color: #F1F5F9;
     }
-    .flow-node.blue  { border-color: rgba(37, 99, 235, 0.55); background: rgba(37, 99, 235, 0.10); }
-    .flow-node.amber { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.10); }
-    .flow-node.green { border-color: rgba(34, 197, 94, 0.60); background: rgba(34, 197, 94, 0.12); }
-    .flow-title { font-size: 0.84rem; font-weight: 700; margin-bottom: 0.18rem; color: inherit; }
+    .flow-node.blue  { border-color: rgba(99, 102, 241, 0.58); background: rgba(99, 102, 241, 0.14); }
+    .flow-node.amber { border-color: rgba(245, 158, 11, 0.58); background: rgba(245, 158, 11, 0.12); }
+    .flow-node.green { border-color: rgba(16, 185, 129, 0.62); background: rgba(16, 185, 129, 0.14); }
+    .flow-title { font-size: 0.84rem; font-weight: 700; margin-bottom: 0.18rem; color: #F8FAFC; }
     .flow-sub   { font-size: 0.71rem; color: #94A3B8; line-height: 1.25; }
     .flow-arrow {
         display: flex; align-items: center; justify-content: center;
-        font-size: 1.05rem; color: #94A3B8; font-weight: 700; min-width: 18px;
+        font-size: 1.05rem; color: #64748B; font-weight: 700; min-width: 18px;
     }
     .flow-connector {
-        text-align: center; font-size: 0.78rem; color: #94A3B8;
-        margin: 0.45rem 0; font-weight: 600;
+        text-align: center; font-size: 0.78rem; color: #818CF8;
+        margin: 0.5rem 0; font-weight: 600;
     }
     .flow-branches {
-        display: flex; gap: 0.75rem; margin-top: 0.75rem; flex-wrap: wrap;
+        display: flex; gap: 0.75rem; margin-top: 0.8rem; flex-wrap: wrap;
     }
     .flow-branch {
-        flex: 1 1 240px; border-radius: 8px; padding: 0.45rem 0.75rem;
-        font-size: 0.76rem; font-weight: 600; color: inherit;
+        flex: 1 1 240px; border-radius: 8px; padding: 0.48rem 0.78rem;
+        font-size: 0.76rem; font-weight: 600; color: #E2E8F0;
     }
     .flow-branch.retry {
-        border: 1px dashed rgba(245, 158, 11, 0.6);
-        background: rgba(245, 158, 11, 0.08);
+        border: 1px dashed rgba(245, 158, 11, 0.65);
+        background: rgba(245, 158, 11, 0.10);
     }
     .flow-branch.escalate {
-        border: 1px dashed rgba(239, 68, 68, 0.6);
-        background: rgba(239, 68, 68, 0.08);
+        border: 1px dashed rgba(244, 63, 94, 0.65);
+        background: rgba(244, 63, 94, 0.10);
     }
 </style>
 """, unsafe_allow_html=True)
@@ -503,7 +534,7 @@ def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
 
     color_scale = alt.Scale(
         domain=["RESOLVED", "ESCALATED", "ACTIVE", "OPEN", "RETRY"],
-        range=["#22C55E", "#EF4444", "#2563EB", "#2563EB", "#F59E0B"],
+        range=["#10B981", "#F43F5E", "#38BDF8", "#38BDF8", "#F59E0B"],
     )
 
     y_axis = alt.Y(
@@ -556,8 +587,12 @@ def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
     else:
         layers.extend([bars, labels])
 
-    chart = alt.layer(*layers).properties(height=250).configure_view(strokeWidth=0).configure_axis(
-        gridColor="rgba(148, 163, 184, 0.16)", domainColor="rgba(148, 163, 184, 0.25)"
+    chart = (
+        alt.layer(*layers)
+        .properties(height=250)
+        .configure(background="transparent")
+        .configure_view(strokeWidth=0)
+        .configure_axis(gridColor="rgba(148, 163, 184, 0.14)", domainColor="rgba(148, 163, 184, 0.22)")
     )
     st.altair_chart(chart, use_container_width=True)
 
@@ -881,6 +916,7 @@ def page_demo():
         st.toast(st.session_state.sync_notice, icon="ℹ️")
         st.session_state.sync_notice = None
 
+    st.markdown('<div class="live-pill"><span class="sb-live-dot" style="margin-right:0;"></span>Live Production</div>', unsafe_allow_html=True)
     st.markdown('<div class="page-header">Live Demo · Automated Webhook Pipeline</div>', unsafe_allow_html=True)
     st.markdown(
         f'<div class="page-sub">Automatic GitHub webhook monitoring for '
@@ -1002,7 +1038,7 @@ def page_demo():
             rc_preview = (meta.get("root_cause") or "").strip()
 
             with st.container(border=True):
-                r1, r2, r3, r4, r5, r6 = st.columns([2.9, 1.35, 1.0, 1.15, 1.85, 1.35], vertical_alignment="center")
+                r1, r2, r3, r4, r5, r6 = st.columns([2.95, 1.55, 1.0, 1.2, 1.65, 1.65], vertical_alignment="center")
                 r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
                 r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
                 r3.markdown(f'<span class="dur-pill">⏱️ {dur_str}</span>', unsafe_allow_html=True)

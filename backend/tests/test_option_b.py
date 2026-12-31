@@ -253,3 +253,28 @@ class TestOptionBEndpoints:
         data = resp.json()
         assert "count" in data
         assert isinstance(data["patterns"], list)
+
+    @pytest.mark.asyncio
+    async def test_learning_service_save_and_increment(self, db_session):
+        from backend.services.learning import LearningService
+        from backend.models.learning_pattern import LearningPattern
+        from sqlalchemy import select
+        from contextlib import asynccontextmanager
+
+        svc = LearningService()
+
+        @asynccontextmanager
+        async def _fake_session():
+            yield db_session
+
+        with patch("backend.services.learning.async_session_factory", _fake_session):
+            p1 = await svc.save_pattern("syntax_error_test", "Missing paren", "UPDATE_FILE")
+            assert p1 is not None and p1.occurrences == 1
+            p2 = await svc.save_pattern("syntax_error_test", "Missing paren", "UPDATE_FILE")
+            assert p2 is not None and p2.occurrences == 2
+
+        res = await db_session.execute(
+            select(LearningPattern).where(LearningPattern.failure_signature == "syntax_error_test")
+        )
+        row = res.scalar_one_or_none()
+        assert row is not None and row.occurrences == 2

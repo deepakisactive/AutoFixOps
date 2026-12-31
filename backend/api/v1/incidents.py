@@ -64,18 +64,99 @@ async def check_guardrails(payload: GuardrailCheckRequest):
     )
 
 
+def _derive_pattern_signature(root_cause: str, failure_type: str, action_type: str) -> str:
+    low = (root_cause or "").lower()
+    if "conftest" in low or "sys.path" in low or "modulenotfounderror" in low:
+        return "missing_conftest_py"
+    if "syntaxerror" in low or "parenthesis" in low:
+        return "syntax_error_main_py"
+    if "calculate_discount" in low or "calculate_total" in low or "is_valid_quantity" in low or "assert" in low:
+        return "logic_bug_main_py"
+    if "dependency" in low or "requirements.txt" in low or "no module named" in low:
+        return "missing_dependency"
+    ft = (failure_type or "ci_failure").lower().replace(" ", "_")
+    at = (action_type or "update_file").lower().replace(" ", "_")
+    return f"{ft}_{at}"[:120]
+
+
+async def _backfill_learning_patterns(db: AsyncSession) -> list[LearningPattern]:
+    """Derive learned patterns from existing RESOLVED incidents if the table is empty."""
+    inc_res = await db.execute(
+        select(Incident)
+        .where(Incident.is_deleted == False, Incident.status == "RESOLVED")
+        .order_by(Incident.created_at.asc())
+    )
+    resolved_incs = list(inc_res.scalars().all())
+    if not resolved_incs:
+        return []
+
+    inc_ids = [i.id for i in resolved_incs]
+    a_res = await db.execute(
+        select(Analysis).where(Analysis.incident_id.in_(inc_ids)).order_by(Analysis.created_at.asc())
+    )
+    latest_analysis: dict[uuid.UUID, Analysis] = {}
+    for a in a_res.scalars().all():
+        latest_analysis[a.incident_id] = a
+
+    act_res = await db.execute(
+        select(Action).where(Action.incident_id.in_(inc_ids)).order_by(Action.created_at.asc())
+    )
+    latest_action: dict[uuid.UUID, Action] = {}
+    for act in act_res.scalars().all():
+        latest_action[act.incident_id] = act
+
+    grouped: dict[str, dict] = {}
+    for inc in resolved_incs:
+        a = latest_analysis.get(inc.id)
+        act = latest_action.get(inc.id)
+        rc = a.root_cause if a and a.root_cause else "Resolved CI pipeline failure"
+        ft = a.failure_type if a and a.failure_type else "TEST_FAILURE"
+        at = act.action_type if act and act.action_type else "UPDATE_FILE"
+        sig = _derive_pattern_signature(rc, ft, at)
+        if sig in grouped:
+            grouped[sig]["occurrences"] += 1
+            grouped[sig]["root_cause"] = rc
+        else:
+            grouped[sig] = {
+                "root_cause": rc,
+                "resolution": at,
+                "occurrences": 1,
+            }
+
+    created: list[LearningPattern] = []
+    for sig, meta in grouped.items():
+        pat = LearningPattern(
+            failure_signature=sig,
+            root_cause=meta["root_cause"],
+            resolution=meta["resolution"],
+            success_rate=100.0,
+            occurrences=meta["occurrences"],
+        )
+        db.add(pat)
+        created.append(pat)
+
+    await db.commit()
+    for p in created:
+        await db.refresh(p)
+    created.sort(key=lambda x: x.occurrences, reverse=True)
+    return created
+
+
 @router.get("/learning/patterns")
 async def list_learning_patterns(
     limit: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return learned failure patterns persisted in PostgreSQL."""
+    """Return learned failure patterns persisted in PostgreSQL (auto-backfills from resolved runs once)."""
     result = await db.execute(
         select(LearningPattern)
         .order_by(LearningPattern.occurrences.desc(), LearningPattern.updated_at.desc())
         .limit(limit)
     )
     rows = list(result.scalars().all())
+    if not rows:
+        rows = await _backfill_learning_patterns(db)
+        rows = rows[:limit]
     return {
         "count": len(rows),
         "patterns": [
