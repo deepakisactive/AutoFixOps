@@ -1,9 +1,14 @@
+import re
+import time
 from github import Github, Auth
 from github.Repository import Repository
 from backend.core.config import settings
 import logging
 
 logger = logging.getLogger(__name__)
+
+_PR_DIFF_CACHE: dict[tuple[str, str], tuple[float, tuple[str | None, list[dict]]]] = {}
+_PR_DIFF_TTL = 300.0
 
 
 class GitHubService:
@@ -251,6 +256,52 @@ class GitHubService:
         except Exception as e:
             logger.debug("Could not compare %s...%s in %s: %s", base_branch, head_branch, repo_name, e)
             return True
+
+    def get_pr_info_and_diffs(
+        self,
+        repo_name: str,
+        pr_url: str | None = None,
+        head_branch: str | None = None,
+        token: str | None = None,
+    ) -> tuple[str | None, list[dict]]:
+        """Fetch PR URL and unified file diffs with a 300s in-memory TTL cache."""
+        if not token and not self.client:
+            return pr_url, []
+        cache_key = (repo_name, pr_url or head_branch or "")
+        if not cache_key[1]:
+            return pr_url, []
+        cached = _PR_DIFF_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _PR_DIFF_TTL:
+            return cached[1]
+
+        try:
+            repo = self.get_repo(repo_name, token=token)
+            pr = None
+            if pr_url:
+                m = re.search(r"/pull/(\d+)", pr_url)
+                if m:
+                    pr = repo.get_pull(int(m.group(1)))
+            if pr is None and head_branch:
+                owner = repo.owner.login
+                pulls = repo.get_pulls(state="all", head=f"{owner}:{head_branch}")
+                for candidate in pulls[:3]:
+                    pr = candidate
+                    break
+            if pr is None:
+                return pr_url, []
+
+            found_url = getattr(pr, "html_url", None) or pr_url
+            diffs = [
+                {"filename": f.filename, "patch": f.patch}
+                for f in pr.get_files()
+                if getattr(f, "patch", None)
+            ]
+            result = (found_url, diffs)
+            _PR_DIFF_CACHE[cache_key] = (time.monotonic(), result)
+            return result
+        except Exception as e:
+            logger.debug("Could not fetch PR diffs for %s (%s): %s", repo_name, pr_url or head_branch, e)
+            return pr_url, []
 
 
 github_service = GitHubService()

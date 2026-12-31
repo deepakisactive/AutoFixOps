@@ -94,6 +94,9 @@ async def get_analytics_summary(
     )
 
     failure_categories: dict[str, int] = {}
+    latest_cat: dict[uuid.UUID, str] = {}
+    latest_rc: dict[uuid.UUID, str] = {}
+    latest_pr: dict[uuid.UUID, str] = {}
     if incidents:
         inc_ids = [i.id for i in incidents]
         a_res = await db.execute(
@@ -101,20 +104,36 @@ async def get_analytics_summary(
             .where(Analysis.incident_id.in_(inc_ids))
             .order_by(Analysis.created_at.asc())
         )
-        latest_cat: dict[uuid.UUID, str] = {}
         for a in a_res.scalars().all():
             latest_cat[a.incident_id] = a.failure_type or "UNKNOWN_FAILURE"
+            if a.root_cause:
+                latest_rc[a.incident_id] = a.root_cause
         for cat in latest_cat.values():
             failure_categories[cat] = failure_categories.get(cat, 0) + 1
 
+        act_res = await db.execute(
+            select(Action)
+            .where(Action.incident_id.in_(inc_ids))
+            .order_by(Action.created_at.asc())
+        )
+        for act in act_res.scalars().all():
+            p = act.payload or {}
+            if isinstance(p.get("pr_url"), str) and p["pr_url"].startswith("http"):
+                latest_pr[act.incident_id] = p["pr_url"]
+
     recent_runs = [
         {
+            "id": str(i.id),
             "pipeline_id": i.pipeline_id,
+            "branch": i.branch,
             "status": i.status,
             "duration_seconds": _calc_duration_seconds(i),
             "created_at": i.created_at.isoformat() if i.created_at else None,
+            "root_cause": (latest_rc.get(i.id) or "")[:160],
+            "failure_type": latest_cat.get(i.id),
+            "pr_url": latest_pr.get(i.id),
         }
-        for i in incidents[:10]
+        for i in incidents[:15]
     ]
 
     return {
@@ -213,6 +232,7 @@ async def get_incident_details(
 
     actions_list = list(actions_res.scalars().all())
     serialized_actions = []
+    diffs: list[dict] = []
     pr_url = None
     for act in actions_list:
         clean_payload = {
@@ -220,6 +240,11 @@ async def get_incident_details(
         }
         if isinstance(clean_payload.get("pr_url"), str) and clean_payload["pr_url"].startswith("http"):
             pr_url = clean_payload["pr_url"]
+        if isinstance(clean_payload.get("diff"), str) and clean_payload["diff"].strip():
+            diffs.append({
+                "filename": clean_payload.get("file_path") or clean_payload.get("path") or "patch",
+                "patch": clean_payload["diff"],
+            })
         serialized_actions.append(
             {
                 "id": str(act.id),
@@ -230,6 +255,21 @@ async def get_incident_details(
             }
         )
 
+    fix_branch = f"autofixops/fix-{str(incident.id)[:8]}"
+    if not diffs or not pr_url:
+        repo_cfg = await get_repo_config(db, incident.repository)
+        gh_token, _, _ = decrypt_repo_credentials(repo_cfg)
+        fetched_url, fetched_diffs = github_service.get_pr_info_and_diffs(
+            incident.repository,
+            pr_url=pr_url,
+            head_branch=fix_branch,
+            token=gh_token,
+        )
+        if not pr_url and fetched_url:
+            pr_url = fetched_url
+        if not diffs and fetched_diffs:
+            diffs = fetched_diffs
+
     ev_chunks = []
     for ev in ev_res.scalars().all():
         if isinstance(ev.data, dict) and ev.data.get("text"):
@@ -238,8 +278,9 @@ async def get_incident_details(
 
     return {
         "incident": IncidentRead.model_validate(incident),
-        "fix_branch": f"autofixops/fix-{str(incident.id)[:8]}",
+        "fix_branch": fix_branch,
         "pr_url": pr_url,
+        "diffs": diffs,
         "duration_seconds": _calc_duration_seconds(incident),
         "evidence_logs": evidence_logs,
         "analyses": [

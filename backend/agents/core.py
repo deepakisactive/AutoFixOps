@@ -74,6 +74,8 @@ class AgentSystem:
                 res = execution_service.execute_action(action_type, payload)
                 if payload.get("pr_url"):
                     action.payload["pr_url"] = payload["pr_url"]
+                if payload.get("diff"):
+                    action.payload["diff"] = payload["diff"]
                 logs.append(f"Action {action_type} executed: {res}")
                 if not res:
                     success = False

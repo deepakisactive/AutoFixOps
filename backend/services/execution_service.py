@@ -1,4 +1,5 @@
 import ast
+import difflib
 import logging
 import subprocess
 from backend.core.config import settings
@@ -233,6 +234,34 @@ class ExecutionService:
 
             if norm_path == "requirements.txt" and "pytest" not in content.lower():
                 content = "pytest>=8.0.0\n" + content
+
+            # Capture unified diff before updating the file (best-effort)
+            try:
+                repo = github_service.get_repo(repo_name, token=token)
+                old_content = None
+                for ref in (branch, base_branch):
+                    try:
+                        existing = repo.get_contents(norm_path, ref=ref)
+                        if isinstance(existing, list):
+                            existing = existing[0]
+                        old_content = existing.decoded_content.decode("utf-8", errors="ignore")
+                        break
+                    except Exception:
+                        continue
+                if isinstance(old_content, str):
+                    diff_lines = list(
+                        difflib.unified_diff(
+                            old_content.splitlines(),
+                            content.splitlines(),
+                            fromfile=f"a/{norm_path}",
+                            tofile=f"b/{norm_path}",
+                            lineterm="",
+                        )
+                    )
+                    if diff_lines:
+                        payload["diff"] = "\n".join(diff_lines)[:4000]
+            except Exception:
+                pass
 
             github_service.update_file_content(repo_name, norm_path, content, commit_message, branch, base_branch, token=token)
             logger.info(f"UPDATE_FILE: updated {norm_path} in {repo_name} on branch {branch}")

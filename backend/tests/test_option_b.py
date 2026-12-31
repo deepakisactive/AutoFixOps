@@ -60,6 +60,11 @@ class TestExecutionGuardrails:
 
     @patch("backend.services.github.github_service")
     def test_valid_update_file_captures_pr_url(self, mock_gh, exec_svc):
+        mock_repo = MagicMock()
+        mock_file = MagicMock()
+        mock_file.decoded_content = b"def add(a, b):\n    return a - b\n"
+        mock_repo.get_contents.return_value = mock_file
+        mock_gh.get_repo.return_value = mock_repo
         mock_gh.create_pull_request.return_value = "https://github.com/owner/repo/pull/42"
         payload = {
             "file_path": "app/main.py",
@@ -69,6 +74,9 @@ class TestExecutionGuardrails:
         ok = exec_svc._execute_update_file(payload)
         assert ok is True
         assert payload["pr_url"] == "https://github.com/owner/repo/pull/42"
+        assert "diff" in payload
+        assert "-    return a - b" in payload["diff"]
+        assert "+    return a + b" in payload["diff"]
 
 
 class TestOptionBEndpoints:
@@ -100,12 +108,17 @@ class TestOptionBEndpoints:
         assert "avg_resolution_seconds" in s
         assert "failure_categories" in s
         assert isinstance(s["recent_runs"], list)
+        assert "id" in s["recent_runs"][0]
+        assert "branch" in s["recent_runs"][0]
+        assert "root_cause" in s["recent_runs"][0]
+        assert "pr_url" in s["recent_runs"][0]
 
         det = client.get(f"/api/v1/incidents/{id2}/details")
         assert det.status_code == 200
         d = det.json()
         assert "evidence_logs" in d
         assert "pr_url" in d
+        assert isinstance(d["diffs"], list)
         assert isinstance(d["duration_seconds"], int)
 
     @pytest.mark.asyncio

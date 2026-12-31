@@ -1,13 +1,16 @@
 """
 AutoFixOps — Production Web Console
 3 focused pages:
-  1. Live Demo        — Automated webhook monitoring, analytics & live 9-step tracker
+  1. Live Demo        — Automated webhook monitoring, Altair MTTR chart & live 9-step tracker
   2. Run on Your Repo — Multi-tenant self-service with key verification & copyable webhook setup
-  3. About            — Project overview, comparison, 9-step pipeline & security guarantees
+  3. About            — Project overview, LangGraph architecture diagram & security guarantees
 """
 
 import os
+import re
 import httpx
+import altair as alt
+import pandas as pd
 import streamlit as st
 from datetime import datetime
 
@@ -38,8 +41,8 @@ st.markdown("""
     .page-header { font-size: 1.85rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
     .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.25rem; }
     .tracker-title {
-        font-size: 1.15rem; font-weight: 700; color: inherit;
-        line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+        font-size: 1.06rem; font-weight: 700; color: inherit;
+        line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.38rem;
     }
     .tracker-title code {
         font-size: 0.88rem; padding: 2px 6px; border-radius: 5px;
@@ -59,13 +62,69 @@ st.markdown("""
         display: inline-block; padding: 2px 9px; border-radius: 999px;
         font-size: 0.74rem; font-weight: 600;
         background: rgba(148, 163, 184, 0.18); color: inherit;
+        white-space: nowrap;
+    }
+    .pr-link {
+        display: inline-block; padding: 2px 9px; border-radius: 999px;
+        font-size: 0.74rem; font-weight: 600; text-decoration: none;
+        background: rgba(59, 130, 246, 0.16); color: #60A5FA;
+        white-space: nowrap;
     }
     .step-done   { color: #16A34A; font-weight: 600; font-size: 0.85rem; }
     .step-active { color: #2563EB; font-weight: 600; font-size: 0.85rem; }
     .step-fail   { color: #DC2626; font-weight: 600; font-size: 0.85rem; }
     .step-wait   { color: #94A3B8; font-size: 0.85rem; }
     .eta-pill    { background: rgba(148, 163, 184, 0.18); color: inherit; padding: 2px 8px; border-radius: 999px; font-size: 0.73rem; font-weight: 500; }
-    .kpi-card    { padding: 0.25rem 0; }
+
+    /* Theme-aware LangGraph architecture flowchart */
+    .flow-wrap {
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 12px;
+        padding: 1.15rem 1.25rem;
+        background: rgba(148, 163, 184, 0.06);
+        margin-bottom: 1rem;
+    }
+    .flow-row {
+        display: flex; flex-wrap: nowrap; align-items: stretch;
+        justify-content: space-between; gap: 0.45rem;
+    }
+    .flow-node {
+        flex: 1 1 0;
+        border: 1px solid rgba(148, 163, 184, 0.30);
+        border-radius: 10px;
+        padding: 0.65rem 0.7rem;
+        background: rgba(148, 163, 184, 0.10);
+        text-align: center;
+        color: inherit;
+    }
+    .flow-node.blue  { border-color: rgba(59, 130, 246, 0.55); background: rgba(59, 130, 246, 0.10); }
+    .flow-node.amber { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.10); }
+    .flow-node.green { border-color: rgba(34, 197, 94, 0.60); background: rgba(34, 197, 94, 0.12); }
+    .flow-title { font-size: 0.84rem; font-weight: 700; margin-bottom: 0.18rem; color: inherit; }
+    .flow-sub   { font-size: 0.71rem; color: #94A3B8; line-height: 1.25; }
+    .flow-arrow {
+        display: flex; align-items: center; justify-content: center;
+        font-size: 1.05rem; color: #94A3B8; font-weight: 700; min-width: 18px;
+    }
+    .flow-connector {
+        text-align: center; font-size: 0.78rem; color: #94A3B8;
+        margin: 0.45rem 0; font-weight: 600;
+    }
+    .flow-branches {
+        display: flex; gap: 0.75rem; margin-top: 0.75rem; flex-wrap: wrap;
+    }
+    .flow-branch {
+        flex: 1 1 240px; border-radius: 8px; padding: 0.45rem 0.75rem;
+        font-size: 0.76rem; font-weight: 600; color: inherit;
+    }
+    .flow-branch.retry {
+        border: 1px dashed rgba(245, 158, 11, 0.6);
+        background: rgba(245, 158, 11, 0.08);
+    }
+    .flow-branch.escalate {
+        border: 1px dashed rgba(239, 68, 68, 0.6);
+        background: rgba(239, 68, 68, 0.08);
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -133,7 +192,6 @@ def api_delete(path: str) -> tuple[int, dict | None]:
 
 
 def _get_webhook_url() -> str:
-    """Resolve live webhook URL dynamically from request Host header or env."""
     if PUBLIC_BASE_URL:
         return f"{PUBLIC_BASE_URL.rstrip('/')}/api/v1/webhooks/github"
     try:
@@ -146,6 +204,128 @@ def _get_webhook_url() -> str:
     except Exception:
         pass
     return "http://52.91.177.18/api/v1/webhooks/github"
+
+
+def _escape_md_dunders(text: str) -> str:
+    """Wrap bare Python dunder tokens (__name__, __main__) in backticks so Markdown won't bold them."""
+    if not text:
+        return ""
+    return re.sub(r"(?<!`)(__[A-Za-z0-9_]+__)(?!`)", r"`\1`", text)
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
+
+
+def _clean_ci_logs(raw: str, strip_timestamps: bool = True) -> str:
+    if not raw:
+        return ""
+    cleaned_lines = []
+    for line in raw.splitlines():
+        line = _ANSI_RE.sub("", line)
+        if strip_timestamps:
+            line = _ISO_TS_RE.sub("", line)
+        stripped = line.strip()
+        if stripped.startswith("##[group]") or stripped.startswith("##[endgroup]"):
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines).strip()
+
+
+_ERR_LINE_RE = re.compile(
+    r"(SyntaxError|AssertionError|ModuleNotFoundError|ImportError|NameError|TypeError|"
+    r"ValueError|FAILED\s+|ERROR\s+|##\[error\]|^\s*E\s{3,})"
+)
+
+
+def _extract_error_highlights(cleaned_logs: str, max_lines: int = 8) -> str:
+    if not cleaned_logs:
+        return ""
+    seen: set[str] = set()
+    hits: list[str] = []
+    for line in cleaned_logs.splitlines():
+        s = line.strip()
+        if not s or s in seen:
+            continue
+        if _ERR_LINE_RE.search(s):
+            seen.add(s)
+            hits.append(s)
+            if len(hits) >= max_lines:
+                break
+    return "\n".join(hits)
+
+
+def _extract_pr_number(pr_url: str | None) -> str | None:
+    if not pr_url:
+        return None
+    m = re.search(r"/pull/(\d+)", pr_url)
+    return f"PR #{m.group(1)}" if m else "View PR"
+
+
+def _build_postmortem_md(details: dict) -> str:
+    inc = details.get("incident", {})
+    analyses = details.get("analyses", [])
+    validations = details.get("validations", [])
+    diffs = details.get("diffs", [])
+    pr_url = details.get("pr_url") or "—"
+    dur = _format_duration(details.get("duration_seconds"))
+    logs_clean = _clean_ci_logs(details.get("evidence_logs", ""), strip_timestamps=True)
+    highlights = _extract_error_highlights(logs_clean, max_lines=10)
+
+    lines = [
+        f"# AutoFixOps Incident Post-Mortem — Run #{inc.get('pipeline_id', '—')}",
+        "",
+        f"- **Incident ID:** `{inc.get('id', '—')}`",
+        f"- **Repository:** `{inc.get('repository', '—')}` (`{inc.get('branch', 'main')}`)",
+        f"- **Status:** `{inc.get('status', '—')}`",
+        f"- **Resolution Time:** `{dur}`",
+        f"- **Fix Branch:** `{details.get('fix_branch', '—')}`",
+        f"- **Pull Request:** {pr_url}",
+        f"- **Retries:** `{inc.get('retry_count', 0)}`",
+        f"- **Created At:** `{inc.get('created_at', '—')}`",
+        "",
+    ]
+
+    if analyses:
+        a = analyses[-1]
+        lines += [
+            "## Root-Cause Diagnosis",
+            f"- **Category:** `{a.get('failure_type', 'UNKNOWN')}`",
+            f"- **Confidence:** `{a.get('confidence', 0):.0f}%`",
+            f"- **Root Cause:** {a.get('root_cause', '')}",
+            f"- **Recommended Fix:** {a.get('recommendation', '')}",
+            "",
+        ]
+
+    if diffs:
+        lines.append("## Applied Code Patch")
+        for d in diffs:
+            lines += [
+                f"### `{d.get('filename', 'patch')}`",
+                "```diff",
+                d.get("patch", ""),
+                "```",
+                "",
+            ]
+
+    if validations:
+        v = validations[-1]
+        lines += [
+            "## Post-Fix CI Verification",
+            "| Check | Result |",
+            "| :--- | :--- |",
+            f"| Build | {'Passed' if v.get('build_passed') else 'Failed'} |",
+            f"| Tests | {'Passed' if v.get('tests_passed') else 'Failed'} |",
+            f"| Security | {'Passed' if v.get('security_passed') else 'Failed'} |",
+            f"| CI Ready | {'Passed' if v.get('deployment_passed') else 'Failed'} |",
+            "",
+        ]
+
+    if highlights:
+        lines += ["## Key Error Lines", "```text", highlights, "```", ""]
+
+    lines.append("*Generated automatically by AutoFixOps.*")
+    return "\n".join(lines)
 
 
 # ─────────────────────────────────────────────
@@ -212,7 +392,6 @@ def _format_duration(seconds: int | None) -> str:
 
 
 def _infer_escalated_stage(analyses: list, actions: list, validations: list) -> int:
-    """Infer the exact pipeline step where an escalated incident stopped."""
     if validations:
         return 8
     if actions:
@@ -237,8 +416,80 @@ def _guess_code_lang(file_path: str) -> str:
     return "text"
 
 
+def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
+    """Single full-width chronological Altair bar chart with exact labels and Avg MTTR line."""
+    ordered = list(reversed(recent_runs[:10]))
+    seen_labels: dict[str, int] = {}
+    rows = []
+    for r in ordered:
+        raw_lbl = f"#{str(r.get('pipeline_id', '?'))[-5:]}"
+        count = seen_labels.get(raw_lbl, 0) + 1
+        seen_labels[raw_lbl] = count
+        label = raw_lbl if count == 1 else f"{raw_lbl} ({count})"
+        dur = int(r.get("duration_seconds") or 0)
+        rows.append({
+            "Run": label,
+            "Duration": dur,
+            "DurationLabel": _format_duration(dur),
+            "Status": r.get("status", "UNKNOWN"),
+            "Pipeline": str(r.get("pipeline_id", "—")),
+            "Date": _fmt_dt(r.get("created_at") or ""),
+        })
+
+    df = pd.DataFrame(rows)
+    color_scale = alt.Scale(
+        domain=["RESOLVED", "ESCALATED", "ACTIVE", "OPEN", "RETRY"],
+        range=["#22C55E", "#EF4444", "#3B82F6", "#3B82F6", "#F59E0B"],
+    )
+
+    bars = (
+        alt.Chart(df)
+        .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, size=42)
+        .encode(
+            x=alt.X("Run:N", sort=None, axis=alt.Axis(labelAngle=0, title=None, labelColor="#94A3B8")),
+            y=alt.Y("Duration:Q", axis=alt.Axis(title="Duration (s)", labelColor="#94A3B8", titleColor="#94A3B8")),
+            color=alt.Color("Status:N", scale=color_scale, legend=None),
+            tooltip=[
+                alt.Tooltip("Pipeline:N", title="Run ID"),
+                alt.Tooltip("Status:N", title="Status"),
+                alt.Tooltip("DurationLabel:N", title="Duration"),
+                alt.Tooltip("Date:N", title="Created"),
+            ],
+        )
+    )
+
+    labels = (
+        alt.Chart(df)
+        .mark_text(dy=15, fontSize=11, fontWeight="bold", color="#FFFFFF")
+        .encode(
+            x=alt.X("Run:N", sort=None),
+            y=alt.Y("Duration:Q"),
+            text=alt.Text("DurationLabel:N"),
+        )
+    )
+
+    layers = [bars, labels]
+    if avg_seconds and avg_seconds > 0:
+        avg_df = pd.DataFrame([{"Avg": avg_seconds, "AvgLabel": f"Avg MTTR: {_format_duration(avg_seconds)}"}])
+        rule = (
+            alt.Chart(avg_df)
+            .mark_rule(color="#F59E0B", strokeDash=[6, 4], strokeWidth=1.8)
+            .encode(y="Avg:Q")
+        )
+        avg_text = (
+            alt.Chart(avg_df)
+            .mark_text(align="right", dx=-6, dy=-8, fontSize=11, fontWeight="bold", color="#F59E0B")
+            .encode(x=alt.value("width"), y="Avg:Q", text="AvgLabel:N")
+        )
+        layers.extend([rule, avg_text])
+
+    chart = alt.layer(*layers).properties(height=245).configure_view(strokeWidth=0).configure_axis(
+        gridColor="rgba(148, 163, 184, 0.16)", domainColor="rgba(148, 163, 184, 0.25)"
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
 def _render_tracker_body(incident_id: str, session_key: str) -> bool:
-    """Render full incident tracker card. Returns True if incident is still active."""
     code, details = api_get(f"/api/v1/incidents/{incident_id}/details")
     if code != 200 or not isinstance(details, dict):
         st.warning("Could not load details for this incident.")
@@ -248,6 +499,7 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
     analyses = details.get("analyses", [])
     actions = details.get("actions", [])
     validations = details.get("validations", [])
+    diffs = details.get("diffs", [])
     fix_branch = details.get("fix_branch", "")
     pr_url = details.get("pr_url")
     duration_sec = details.get("duration_seconds")
@@ -269,13 +521,23 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
         prefix = "Elapsed: " if is_active else ""
         dur_label = f'<span class="dur-pill">⏱️ {prefix}{_format_duration(duration_sec)}</span>'
 
+    report_md = _build_postmortem_md(details)
+
     with st.container(border=True):
-        h1, h2 = st.columns([5.5, 1], vertical_alignment="center")
+        h1, h_dl, h2 = st.columns([5.5, 1.15, 0.85], vertical_alignment="center")
         h1.markdown(
             f'<div class="tracker-title"><span>Live Tracker ·</span>'
             f'<code>{repo_name}</code><span>· Run</span>'
             f'<code>{run_id}</code>{_status_badge(current_status)}{dur_label}</div>',
             unsafe_allow_html=True,
+        )
+        h_dl.download_button(
+            "📄 Report",
+            data=report_md,
+            file_name=f"incident_{str(incident_id)[:8]}_report.md",
+            mime="text/markdown",
+            key=f"{session_key}_dl_{incident_id}",
+            use_container_width=True,
         )
         if h2.button("Close", key=f"{session_key}_close_{incident_id}", use_container_width=True):
             st.session_state[session_key] = None
@@ -288,7 +550,8 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
         if repo_name and fix_branch:
             links.append(f"[Fix Branch `{fix_branch}`](https://github.com/{repo_name}/tree/{fix_branch})")
         if pr_url:
-            links.append(f"**[🔗 Open Pull Request]({pr_url})**")
+            pr_lbl = _extract_pr_number(pr_url) or "Open Pull Request"
+            links.append(f"**[🔗 Open {pr_lbl}]({pr_url})**")
         elif repo_name:
             links.append(f"[Pull Requests](https://github.com/{repo_name}/pulls)")
         if retry_count:
@@ -352,10 +615,17 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
                 a1, a2 = st.columns([1.5, 1])
                 a1.markdown(f"- **Category:** `{latest_a['failure_type']}`")
                 a2.markdown(f"- **Confidence:** `{latest_a['confidence']:.0f}%`")
-                st.markdown(f"- **Root Cause:** {latest_a['root_cause']}")
-                st.markdown(f"- **Recommended Fix:** {latest_a['recommendation']}")
+                st.markdown(f"- **Root Cause:** {_escape_md_dunders(latest_a['root_cause'])}")
+                st.markdown(f"- **Recommended Fix:** {_escape_md_dunders(latest_a['recommendation'])}")
             else:
                 st.caption("AI root-cause diagnosis will appear here once completed.")
+
+            if diffs:
+                st.divider()
+                st.markdown("**Code Patch Diff (GitHub Unified Diff)**")
+                for d in diffs:
+                    st.caption(f"File: `{d.get('filename', 'patch')}`")
+                    st.code(str(d.get("patch", "")), language="diff")
 
             st.divider()
             st.markdown("**Remediation Actions Executed**")
@@ -368,17 +638,22 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
                         f"Branch: `{fix_branch}`",
                     ]
                     if payload.get("pr_url"):
-                        header_parts.append(f"[Open PR]({payload['pr_url']})")
+                        pr_lbl = _extract_pr_number(payload["pr_url"]) or "Open PR"
+                        header_parts.append(f"[{pr_lbl}]({payload['pr_url']})")
                     st.markdown(" · ".join(header_parts))
 
                     if act["action_type"] == "UPDATE_FILE" and payload.get("content"):
                         fp = payload.get("file_path") or payload.get("path") or "updated_file"
                         msg = payload.get("commit_message") or payload.get("message") or ""
-                        caption_txt = f"File: `{fp}`" + (f" — *{msg}*" if msg else "")
-                        st.caption(caption_txt)
-                        st.code(str(payload["content"]), language=_guess_code_lang(fp))
+                        if diffs:
+                            with st.expander(f"View full updated file: `{fp}`" + (f" — {msg}" if msg else ""), expanded=False):
+                                st.code(str(payload["content"]), language=_guess_code_lang(fp))
+                        else:
+                            caption_txt = f"File: `{fp}`" + (f" — *{msg}*" if msg else "")
+                            st.caption(caption_txt)
+                            st.code(str(payload["content"]), language=_guess_code_lang(fp))
                     elif payload:
-                        display_payload = {k: v for k, v in payload.items() if k != "pr_url"}
+                        display_payload = {k: v for k, v in payload.items() if k not in ("pr_url", "diff")}
                         if display_payload:
                             st.json(display_payload)
             else:
@@ -398,12 +673,21 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
 
         with tab_logs:
             if evidence_logs:
-                st.caption("Captured failure evidence & GitHub Actions log tail used by Gemini AI:")
-                st.code(evidence_logs, language="log")
+                show_ts = st.toggle(
+                    "Show raw GitHub timestamps",
+                    value=False,
+                    key=f"{session_key}_ts_{incident_id}",
+                )
+                cleaned = _clean_ci_logs(evidence_logs, strip_timestamps=not show_ts)
+                highlights = _extract_error_highlights(cleaned, max_lines=8)
+                if highlights:
+                    st.markdown("**Key Error Lines Detected**")
+                    st.code(highlights, language="text")
+                st.caption("Full captured failure evidence & GitHub Actions log tail:")
+                st.code(cleaned or evidence_logs, language="text", height=320)
             else:
                 st.caption("No raw CI logs persisted for this incident yet.")
 
-        # Actions bar: Retry allowed on active & escalated; Escalate on active
         if is_active or is_escalated:
             b1, b2, _ = st.columns([1.3, 1.3, 4.8])
             if b1.button("🔁 Retry", key=f"{session_key}_retry_{incident_id}", use_container_width=True):
@@ -426,7 +710,6 @@ if hasattr(st, "fragment"):
 
 
 def render_live_tracker(incident_id: str, session_key: str):
-    """Use flicker-free @st.fragment polling when an incident is active."""
     code, quick = api_get(f"/api/v1/incidents/{incident_id}")
     status = quick.get("status", "OPEN") if (code == 200 and isinstance(quick, dict)) else "OPEN"
     is_active = status not in ("RESOLVED", "ESCALATED")
@@ -490,9 +773,11 @@ def page_demo():
     incidents = [i for i in all_incidents if i.get("repository") == DEMO_REPO]
     incidents.sort(key=lambda x: x.get("created_at") or "", reverse=True)
 
-    # Fetch analytics summary (gracefully degrades if talking to older backend)
     an_code, an_body = api_get("/api/v1/incidents/analytics/summary", params={"repository": DEMO_REPO})
     analytics = an_body if (an_code == 200 and isinstance(an_body, dict)) else None
+    run_meta = {
+        r["id"]: r for r in (analytics.get("recent_runs") or []) if isinstance(r, dict) and r.get("id")
+    } if analytics else {}
 
     total = len(incidents)
     resolved = sum(1 for i in incidents if i.get("status") == "RESOLVED")
@@ -523,29 +808,10 @@ def page_demo():
             st.info((s_body or {}).get("message", f"Sync response: {s_code}"))
     lcol.link_button("📂 View Repo & PRs on GitHub", f"https://github.com/{DEMO_REPO}/pulls", use_container_width=True)
 
-    # Analytics expander
-    if analytics and (analytics.get("failure_categories") or analytics.get("recent_runs")):
-        with st.expander("📊 Pipeline Analytics", expanded=True):
-            ac1, ac2 = st.columns(2)
-            with ac1:
-                st.caption("**Failure Categories**")
-                cats = analytics.get("failure_categories") or {}
-                if cats:
-                    short_cats = {k.replace("_FAILURE", "").title(): v for k, v in cats.items()}
-                    st.bar_chart(short_cats, height=190)
-                else:
-                    st.caption("Category data will appear after AI diagnoses run.")
-            with ac2:
-                st.caption("**Run Duration (seconds, recent runs)**")
-                runs = analytics.get("recent_runs") or []
-                if runs:
-                    chart_data = {
-                        f"#{str(r.get('pipeline_id', '?'))[-5:]}": r.get("duration_seconds", 0)
-                        for r in runs[:8]
-                    }
-                    st.bar_chart(chart_data, height=190)
-                else:
-                    st.caption("Duration chart will appear after incidents complete.")
+    # Single full-width chronological Run Duration Altair chart
+    if analytics and analytics.get("recent_runs"):
+        with st.expander("📊 Remediation Speed & MTTR (Chronological)", expanded=True):
+            _render_duration_chart(analytics["recent_runs"], analytics.get("avg_resolution_seconds"))
 
     # Auto-open an active incident if none explicitly selected
     if not st.session_state.demo_tracked_id:
@@ -570,14 +836,28 @@ def page_demo():
         return
 
     for inc in filtered[:12]:
+        meta = run_meta.get(inc["id"], {})
+        dur_str = _format_duration(meta.get("duration_seconds")) if meta.get("duration_seconds") else "—"
+        pr_url = meta.get("pr_url")
+        pr_lbl = _extract_pr_number(pr_url)
+        rc_preview = (meta.get("root_cause") or "").strip()
+
         with st.container(border=True):
-            r1, r2, r3, r4 = st.columns([3, 2, 2.5, 1.5], vertical_alignment="center")
+            r1, r2, r3, r4, r5, r6 = st.columns([2.9, 1.35, 1.0, 1.15, 1.85, 1.35], vertical_alignment="center")
             r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
             r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
-            r3.caption(_fmt_dt(inc.get("created_at", "")))
-            if r4.button("Inspect →", key=f"demo_trk_{inc['id']}", use_container_width=True):
+            r3.markdown(f'<span class="dur-pill">⏱️ {dur_str}</span>', unsafe_allow_html=True)
+            if pr_url and pr_lbl:
+                r4.markdown(f'<a class="pr-link" href="{pr_url}" target="_blank">{pr_lbl} ↗</a>', unsafe_allow_html=True)
+            else:
+                r4.caption("—")
+            r5.caption(_fmt_dt(inc.get("created_at", "")))
+            if r6.button("Inspect →", key=f"demo_trk_{inc['id']}", use_container_width=True):
                 st.session_state.demo_tracked_id = inc["id"]
                 st.rerun()
+            if rc_preview:
+                short_rc = rc_preview if len(rc_preview) <= 135 else rc_preview[:132] + "…"
+                st.caption(_escape_md_dunders(short_rc))
 
 
 # ─────────────────────────────────────────────
@@ -785,7 +1065,7 @@ def page_about():
             st.markdown("#### 🚀 Live Demo")
             st.markdown(
                 f"Continuously monitors `{DEMO_REPO}` via GitHub Webhooks with zero manual setup. "
-                "Displays live MTTR analytics, AI diagnosis, syntax-highlighted patches, raw CI logs, and CI verification."
+                "Displays live MTTR analytics, AI diagnosis, red/green PR diffs, clean CI logs, and post-mortem exports."
             )
     with s2:
         with st.container(border=True, height=195):
@@ -796,6 +1076,62 @@ def page_about():
             )
 
     st.divider()
+    st.subheader("LangGraph Autonomous Workflow")
+    st.markdown(
+        """
+        <div class="flow-wrap">
+          <div class="flow-row">
+            <div class="flow-node blue">
+              <div class="flow-title">1. GitHub Webhook</div>
+              <div class="flow-sub">HMAC-SHA256 verified<br/>&amp; loop-protected</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node blue">
+              <div class="flow-title">2. FastAPI + Celery</div>
+              <div class="flow-sub">Persist incident, fetch<br/>CI logs &amp; queue task</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node">
+              <div class="flow-title">3. Classify &amp; Cache</div>
+              <div class="flow-sub">Match learned pattern<br/>or categorize failure</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node">
+              <div class="flow-title">4. Gemini RCA &amp; Plan</div>
+              <div class="flow-sub">Inspect logs + source<br/>files, draft minimal fix</div>
+            </div>
+          </div>
+          <div class="flow-connector">↓ &nbsp; Structured remediation plan passed to guardrails &nbsp; ↓</div>
+          <div class="flow-row">
+            <div class="flow-node amber">
+              <div class="flow-title">5. AST &amp; Policy Guard</div>
+              <div class="flow-sub"><code>ast.parse()</code> check,<br/>block <code>tests/</code> &amp; traversal</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node blue">
+              <div class="flow-title">6. Isolated Branch &amp; PR</div>
+              <div class="flow-sub">Commit to <code>autofixops/fix-*</code><br/>&amp; save unified diff</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node blue">
+              <div class="flow-title">7. GitHub Actions CI</div>
+              <div class="flow-sub">Wait for real pass/fail<br/>on modified commit</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node green">
+              <div class="flow-title">8. Learn &amp; RESOLVED ✅</div>
+              <div class="flow-sub">Save pattern in Postgres<br/>&amp; expose PR link</div>
+            </div>
+          </div>
+          <div class="flow-branches">
+            <div class="flow-branch retry">🔁 Retry Loop (CI failed or 0-diff): feeds fresh failure logs back into Gemini RCA (up to 3 attempts)</div>
+            <div class="flow-branch escalate">⚠️ Escalation Gate: unsafe action, blocked <code>tests/</code> edit, or max retries → alerts engineer safely</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     st.subheader("9-Step Autonomous Remediation Pipeline (~60–90s)")
     cols = st.columns(3)
     for idx, (icon, name, desc, eta) in enumerate(PIPELINE_STEPS):
@@ -825,7 +1161,7 @@ def page_about():
                 - **API & Webhooks:** FastAPI + Uvicorn (HMAC-SHA256 verification)
                 - **AI Inference:** Google Gemini (`gemini-3.5-flash-lite`) via LangChain
                 - **Orchestration:** LangGraph stateful workflow + Celery & Redis
-                - **Persistence & UI:** PostgreSQL + Streamlit (`@st.fragment` live updates)
+                - **Persistence & UI:** PostgreSQL + Streamlit (`@st.fragment` & Altair)
                 """
             )
 
