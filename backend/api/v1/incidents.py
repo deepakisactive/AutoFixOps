@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,8 +12,10 @@ from backend.models.evidence import Evidence
 from backend.models.analysis import Analysis
 from backend.models.action import Action
 from backend.models.validation import Validation
+from backend.models.learning_pattern import LearningPattern
 from backend.database.repository import BaseRepository
 from backend.models.user import User
+from backend.services.execution_service import execution_service
 from backend.services.github import github_service
 from backend.services.incident_service import (
     collect_evidence,
@@ -43,6 +46,51 @@ def _calc_duration_seconds(inc: Incident) -> int:
     else:
         end = datetime.now(timezone.utc)
     return max(1, int((end - created).total_seconds()))
+
+
+class GuardrailCheckRequest(BaseModel):
+    action_type: str = "UPDATE_FILE"
+    file_path: str = "app/main.py"
+    content: str = ""
+
+
+@router.post("/guardrails/check")
+async def check_guardrails(payload: GuardrailCheckRequest):
+    """Interactive zero-key sandbox endpoint running the real policy & AST safety validator."""
+    return execution_service.validate_action_policy(
+        action_type=payload.action_type,
+        file_path=payload.file_path,
+        content=payload.content,
+    )
+
+
+@router.get("/learning/patterns")
+async def list_learning_patterns(
+    limit: int = Query(25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return learned failure patterns persisted in PostgreSQL."""
+    result = await db.execute(
+        select(LearningPattern)
+        .order_by(LearningPattern.occurrences.desc(), LearningPattern.updated_at.desc())
+        .limit(limit)
+    )
+    rows = list(result.scalars().all())
+    return {
+        "count": len(rows),
+        "patterns": [
+            {
+                "id": str(p.id),
+                "failure_signature": p.failure_signature,
+                "root_cause": p.root_cause,
+                "resolution": p.resolution,
+                "success_rate": p.success_rate,
+                "occurrences": p.occurrences,
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+            }
+            for p in rows
+        ],
+    }
 
 
 @router.get("/github/runs")
@@ -121,20 +169,35 @@ async def get_analytics_summary(
             if isinstance(p.get("pr_url"), str) and p["pr_url"].startswith("http"):
                 latest_pr[act.incident_id] = p["pr_url"]
 
-    recent_runs = [
-        {
-            "id": str(i.id),
-            "pipeline_id": i.pipeline_id,
-            "branch": i.branch,
-            "status": i.status,
-            "duration_seconds": _calc_duration_seconds(i),
-            "created_at": i.created_at.isoformat() if i.created_at else None,
-            "root_cause": (latest_rc.get(i.id) or "")[:160],
-            "failure_type": latest_cat.get(i.id),
-            "pr_url": latest_pr.get(i.id),
-        }
-        for i in incidents[:15]
-    ]
+    repo_cfg_cache: dict[str, str | None] = {}
+    recent_runs = []
+    for i in incidents[:15]:
+        pr_url = latest_pr.get(i.id)
+        if not pr_url and i.status == "RESOLVED":
+            if i.repository not in repo_cfg_cache:
+                cfg = await get_repo_config(db, i.repository)
+                gh_tok, _, _ = decrypt_repo_credentials(cfg)
+                repo_cfg_cache[i.repository] = gh_tok
+            found_url, _ = github_service.get_pr_info_and_diffs(
+                i.repository,
+                head_branch=f"autofixops/fix-{str(i.id)[:8]}",
+                token=repo_cfg_cache[i.repository],
+            )
+            if found_url:
+                pr_url = found_url
+        recent_runs.append(
+            {
+                "id": str(i.id),
+                "pipeline_id": i.pipeline_id,
+                "branch": i.branch,
+                "status": i.status,
+                "duration_seconds": _calc_duration_seconds(i),
+                "created_at": i.created_at.isoformat() if i.created_at else None,
+                "root_cause": (latest_rc.get(i.id) or "")[:160],
+                "failure_type": latest_cat.get(i.id),
+                "pr_url": pr_url,
+            }
+        )
 
     return {
         "total": total,

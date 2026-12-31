@@ -1,9 +1,9 @@
 """
 AutoFixOps — Production Web Console
 3 focused pages:
-  1. Live Demo        — Automated webhook monitoring, Altair MTTR chart & live 9-step tracker
+  1. Live Demo        — Automated webhook monitoring, Altair MTTR chart, auto-watch & live tracker
   2. Run on Your Repo — Multi-tenant self-service with key verification & copyable webhook setup
-  3. About            — Project overview, LangGraph architecture diagram & security guarantees
+  3. About            — Architecture diagram, interactive Guardrail Sandbox & security guarantees
 """
 
 import os
@@ -21,6 +21,7 @@ API_BASE = os.environ.get("BACKEND_API_URL", "http://localhost:8000")
 DEMO_REPO = os.environ.get("GITHUB_REPO", "deepakisactive/Test-AutoFixOps")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
+SOURCE_REPO_URL = "https://github.com/deepakisactive/AutoFixOps"
 API_TIMEOUT = 20
 
 # ─────────────────────────────────────────────
@@ -39,7 +40,37 @@ st.markdown("""
     .brand-title { font-size: 1.55rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0; }
     .brand-sub { font-size: 0.82rem; color: #94A3B8; margin-bottom: 1rem; }
     .page-header { font-size: 1.85rem; font-weight: 700; color: inherit; letter-spacing: -0.02em; margin-bottom: 0.1rem; }
-    .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.25rem; }
+    .page-sub { font-size: 0.95rem; color: #94A3B8; margin-bottom: 1.05rem; }
+
+    /* Responsive bordered KPI grid (zero ellipsis truncation at 1026px or 1440px) */
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 0.7rem;
+        margin: 0.4rem 0 1.1rem 0;
+    }
+    .kpi-box {
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
+        background: rgba(148, 163, 184, 0.06);
+        border-top: 3px solid #2563EB;
+    }
+    .kpi-box.green   { border-top-color: #22C55E; }
+    .kpi-box.red     { border-top-color: #EF4444; }
+    .kpi-box.amber   { border-top-color: #F59E0B; }
+    .kpi-box.cyan    { border-top-color: #06B6D4; }
+    .kpi-box.emerald { border-top-color: #10B981; }
+    .kpi-lbl {
+        font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
+        letter-spacing: 0.04em; color: #94A3B8; margin-bottom: 0.25rem;
+        white-space: nowrap;
+    }
+    .kpi-val {
+        font-size: 1.62rem; font-weight: 700; color: inherit;
+        line-height: 1.15; white-space: nowrap;
+    }
+
     .tracker-title {
         font-size: 1.06rem; font-weight: 700; color: inherit;
         line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 0.38rem;
@@ -67,14 +98,32 @@ st.markdown("""
     .pr-link {
         display: inline-block; padding: 2px 9px; border-radius: 999px;
         font-size: 0.74rem; font-weight: 600; text-decoration: none;
-        background: rgba(59, 130, 246, 0.16); color: #60A5FA;
+        background: rgba(37, 99, 235, 0.16); color: #60A5FA;
         white-space: nowrap;
     }
+    .check-pill {
+        display: inline-block; padding: 4px 10px; border-radius: 999px;
+        font-size: 0.75rem; font-weight: 600; margin: 0.15rem 0.3rem 0.15rem 0;
+    }
+    .check-pass { background: rgba(34, 197, 94, 0.16); color: #22C55E; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .check-fail { background: rgba(239, 68, 68, 0.16); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.35); }
+
     .step-done   { color: #16A34A; font-weight: 600; font-size: 0.85rem; }
     .step-active { color: #2563EB; font-weight: 600; font-size: 0.85rem; }
     .step-fail   { color: #DC2626; font-weight: 600; font-size: 0.85rem; }
     .step-wait   { color: #94A3B8; font-size: 0.85rem; }
     .eta-pill    { background: rgba(148, 163, 184, 0.18); color: inherit; padding: 2px 8px; border-radius: 999px; font-size: 0.73rem; font-weight: 500; }
+
+    .sb-stat {
+        display: flex; justify-content: space-between; align-items: center;
+        font-size: 0.81rem; padding: 0.25rem 0; color: inherit;
+    }
+    .sb-stat span:first-child { color: #94A3B8; }
+    .sb-stat code { font-size: 0.76rem; }
+    .sb-live-dot {
+        display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+        background: #22C55E; margin-right: 6px; vertical-align: middle;
+    }
 
     /* Theme-aware LangGraph architecture flowchart */
     .flow-wrap {
@@ -97,7 +146,7 @@ st.markdown("""
         text-align: center;
         color: inherit;
     }
-    .flow-node.blue  { border-color: rgba(59, 130, 246, 0.55); background: rgba(59, 130, 246, 0.10); }
+    .flow-node.blue  { border-color: rgba(37, 99, 235, 0.55); background: rgba(37, 99, 235, 0.10); }
     .flow-node.amber { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.10); }
     .flow-node.green { border-color: rgba(34, 197, 94, 0.60); background: rgba(34, 197, 94, 0.12); }
     .flow-title { font-size: 0.84rem; font-weight: 700; margin-bottom: 0.18rem; color: inherit; }
@@ -140,6 +189,15 @@ def _init_session():
         "last_connected_repo": None,
         "sync_notice": None,
         "confirm_disconnect_id": None,
+        "auto_watch": False,
+        "auto_watch_known_ids": None,
+        "sandbox_action": "UPDATE_FILE",
+        "sandbox_path": "app/main.py",
+        "sandbox_code": "def calculate_total(price, quantity):\n    return price * quantity\n",
+        "sb_action_input": "UPDATE_FILE",
+        "sb_path_input": "app/main.py",
+        "sb_code_input": "def calculate_total(price, quantity):\n    return price * quantity\n",
+        "sandbox_result": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -191,23 +249,26 @@ def api_delete(path: str) -> tuple[int, dict | None]:
         return -3, {"detail": str(e)}
 
 
-def _get_webhook_url() -> str:
+def _get_public_origin() -> str:
     if PUBLIC_BASE_URL:
-        return f"{PUBLIC_BASE_URL.rstrip('/')}/api/v1/webhooks/github"
+        return PUBLIC_BASE_URL.rstrip("/")
     try:
         host = st.context.headers.get("host", "")
         if host:
             if host.endswith(":8501"):
                 host = host.replace(":8501", ":8000")
             proto = st.context.headers.get("x-forwarded-proto", "http")
-            return f"{proto}://{host}/api/v1/webhooks/github"
+            return f"{proto}://{host}"
     except Exception:
         pass
-    return "http://52.91.177.18/api/v1/webhooks/github"
+    return "http://52.91.177.18"
+
+
+def _get_webhook_url() -> str:
+    return f"{_get_public_origin()}/api/v1/webhooks/github"
 
 
 def _escape_md_dunders(text: str) -> str:
-    """Wrap bare Python dunder tokens (__name__, __main__) in backticks so Markdown won't bold them."""
     if not text:
         return ""
     return re.sub(r"(?<!`)(__[A-Za-z0-9_]+__)(?!`)", r"`\1`", text)
@@ -417,7 +478,7 @@ def _guess_code_lang(file_path: str) -> str:
 
 
 def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
-    """Single full-width chronological Altair bar chart with exact labels and Avg MTTR line."""
+    """Single full-width chronological Altair chart with MTTR rule rendered BEHIND bars & labels."""
     ordered = list(reversed(recent_runs[:10]))
     seen_labels: dict[str, int] = {}
     rows = []
@@ -437,17 +498,26 @@ def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
         })
 
     df = pd.DataFrame(rows)
+    max_val = max(int(df["Duration"].max()), int(avg_seconds or 0), 10)
+    y_max = int(max_val * 1.25)
+
     color_scale = alt.Scale(
         domain=["RESOLVED", "ESCALATED", "ACTIVE", "OPEN", "RETRY"],
-        range=["#22C55E", "#EF4444", "#3B82F6", "#3B82F6", "#F59E0B"],
+        range=["#22C55E", "#EF4444", "#2563EB", "#2563EB", "#F59E0B"],
+    )
+
+    y_axis = alt.Y(
+        "Duration:Q",
+        scale=alt.Scale(domain=[0, y_max]),
+        axis=alt.Axis(title="Duration (s)", labelColor="#94A3B8", titleColor="#94A3B8"),
     )
 
     bars = (
         alt.Chart(df)
-        .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, size=42)
+        .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, size=44)
         .encode(
             x=alt.X("Run:N", sort=None, axis=alt.Axis(labelAngle=0, title=None, labelColor="#94A3B8")),
-            y=alt.Y("Duration:Q", axis=alt.Axis(title="Duration (s)", labelColor="#94A3B8", titleColor="#94A3B8")),
+            y=y_axis,
             color=alt.Color("Status:N", scale=color_scale, legend=None),
             tooltip=[
                 alt.Tooltip("Pipeline:N", title="Run ID"),
@@ -463,27 +533,30 @@ def _render_duration_chart(recent_runs: list[dict], avg_seconds: int | None):
         .mark_text(dy=15, fontSize=11, fontWeight="bold", color="#FFFFFF")
         .encode(
             x=alt.X("Run:N", sort=None),
-            y=alt.Y("Duration:Q"),
+            y=alt.Y("Duration:Q", scale=alt.Scale(domain=[0, y_max])),
             text=alt.Text("DurationLabel:N"),
         )
     )
 
-    layers = [bars, labels]
+    layers = []
     if avg_seconds and avg_seconds > 0:
         avg_df = pd.DataFrame([{"Avg": avg_seconds, "AvgLabel": f"Avg MTTR: {_format_duration(avg_seconds)}"}])
         rule = (
             alt.Chart(avg_df)
-            .mark_rule(color="#F59E0B", strokeDash=[6, 4], strokeWidth=1.8)
-            .encode(y="Avg:Q")
+            .mark_rule(color="#F59E0B", strokeDash=[6, 4], strokeWidth=1.8, opacity=0.85)
+            .encode(y=alt.Y("Avg:Q", scale=alt.Scale(domain=[0, y_max])))
         )
         avg_text = (
             alt.Chart(avg_df)
-            .mark_text(align="right", dx=-6, dy=-8, fontSize=11, fontWeight="bold", color="#F59E0B")
-            .encode(x=alt.value("width"), y="Avg:Q", text="AvgLabel:N")
+            .mark_text(align="right", dx=-4, dy=-8, fontSize=11, fontWeight="bold", color="#F59E0B")
+            .encode(x=alt.value("width"), y=alt.Y("Avg:Q", scale=alt.Scale(domain=[0, y_max])), text="AvgLabel:N")
         )
-        layers.extend([rule, avg_text])
+        layers.append(rule)
+        layers.extend([bars, labels, avg_text])
+    else:
+        layers.extend([bars, labels])
 
-    chart = alt.layer(*layers).properties(height=245).configure_view(strokeWidth=0).configure_axis(
+    chart = alt.layer(*layers).properties(height=250).configure_view(strokeWidth=0).configure_axis(
         gridColor="rgba(148, 163, 184, 0.16)", domainColor="rgba(148, 163, 184, 0.25)"
     )
     st.altair_chart(chart, use_container_width=True)
@@ -543,7 +616,6 @@ def _render_tracker_body(incident_id: str, session_key: str) -> bool:
             st.session_state[session_key] = None
             st.rerun()
 
-        # Quick GitHub links
         links = []
         if repo_name and run_id and str(run_id).isdigit():
             links.append(f"[Failed Run #{run_id}](https://github.com/{repo_name}/actions/runs/{run_id})")
@@ -708,6 +780,24 @@ if hasattr(st, "fragment"):
         if not still_active:
             st.rerun()
 
+    @st.fragment(run_every=5)
+    def _auto_watch_probe():
+        """Quietly polls for brand-new webhook incidents and opens the tracker automatically."""
+        code, body = api_get("/api/v1/incidents/", params={"limit": 10})
+        if code != 200 or not isinstance(body, list):
+            return
+        demo_ids = [i["id"] for i in body if i.get("repository") == DEMO_REPO]
+        known = st.session_state.auto_watch_known_ids
+        if known is None:
+            st.session_state.auto_watch_known_ids = set(demo_ids)
+            return
+        new_ids = [iid for iid in demo_ids if iid not in known]
+        if new_ids:
+            st.session_state.auto_watch_known_ids.update(new_ids)
+            st.session_state.demo_tracked_id = new_ids[0]
+            st.session_state.sync_notice = "New webhook incident detected — opening Live Tracker!"
+            st.rerun()
+
 
 def render_live_tracker(incident_id: str, session_key: str):
     code, quick = api_get(f"/api/v1/incidents/{incident_id}")
@@ -720,7 +810,7 @@ def render_live_tracker(incident_id: str, session_key: str):
 
 
 # ─────────────────────────────────────────────
-# Sidebar Navigation (3 Pages)
+# Sidebar Navigation + Telemetry Panel
 # ─────────────────────────────────────────────
 def render_sidebar():
     with st.sidebar:
@@ -742,14 +832,45 @@ def render_sidebar():
                 st.rerun()
 
         st.divider()
-        st.caption("**System Health**")
+        st.caption("**System Health & Telemetry**")
         api_status, api_body = api_get("/health")
         if api_status == 200 and isinstance(api_body, dict):
-            st.success("API · Online")
-            st.caption(f"🤖 Model: `{api_body.get('llm_model', GEMINI_MODEL)}`")
-            st.caption("🔗 Webhooks: `Ready`")
+            st.markdown(
+                '<div class="sb-stat"><span><span class="sb-live-dot"></span>API Status</span><code>Online</code></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div class="sb-stat"><span>Model</span><code>{api_body.get("llm_model", GEMINI_MODEL)}</code></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                '<div class="sb-stat"><span>Webhooks</span><code>Ready</code></div>',
+                unsafe_allow_html=True,
+            )
+            r_code, repos = api_get("/api/v1/repos/")
+            ext_count = len([r for r in (repos or []) if r.get("repository") != DEMO_REPO]) if r_code == 200 else 0
+            p_code, p_body = api_get("/api/v1/incidents/learning/patterns", params={"limit": 25})
+            pat_count = p_body.get("count", 0) if (p_code == 200 and isinstance(p_body, dict)) else 0
+            st.markdown(
+                f'<div class="sb-stat"><span>Connected Repos</span><code>{ext_count}</code></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div class="sb-stat"><span>Learned Patterns</span><code>{pat_count}</code></div>',
+                unsafe_allow_html=True,
+            )
         else:
             st.error("API · Offline")
+
+        st.divider()
+        origin = _get_public_origin()
+        st.caption("**Quick Links**")
+        st.markdown(
+            f"- [Demo Repo ↗](https://github.com/{DEMO_REPO})\n"
+            f"- [API Docs (`/docs`) ↗]({origin}/docs)\n"
+            f"- [Metrics (`/metrics`) ↗]({origin}/metrics)\n"
+            f"- [Source on GitHub ↗]({SOURCE_REPO_URL})"
+        )
 
 
 # ─────────────────────────────────────────────
@@ -786,17 +907,29 @@ def page_demo():
     rate = f"{int((resolved / total) * 100)}%" if total > 0 else "—"
     avg_mttr = _format_duration(analytics.get("avg_resolution_seconds")) if analytics else "—"
 
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Incidents", total)
-    c2.metric("Active", active)
-    c3.metric("Resolved", resolved)
-    c4.metric("Escalated", escalated)
-    c5.metric("Resolution Rate", rate)
-    c6.metric("Avg MTTR", avg_mttr)
+    # Responsive bordered KPI cards
+    st.markdown(
+        f"""
+        <div class="kpi-grid">
+          <div class="kpi-box"><div class="kpi-lbl">Incidents</div><div class="kpi-val">{total}</div></div>
+          <div class="kpi-box cyan"><div class="kpi-lbl">Active</div><div class="kpi-val">{active}</div></div>
+          <div class="kpi-box green"><div class="kpi-lbl">Resolved</div><div class="kpi-val">{resolved}</div></div>
+          <div class="kpi-box red"><div class="kpi-lbl">Escalated</div><div class="kpi-val">{escalated}</div></div>
+          <div class="kpi-box emerald"><div class="kpi-lbl">Resolution Rate</div><div class="kpi-val">{rate}</div></div>
+          <div class="kpi-box amber"><div class="kpi-lbl">Avg MTTR</div><div class="kpi-val">{avg_mttr}</div></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-    # Controls bar
-    fcol, scol, lcol = st.columns([2, 2, 2], vertical_alignment="bottom")
-    status_filter = fcol.selectbox("Filter Status", ["All", "Active", "RESOLVED", "ESCALATED"], key="demo_filter")
+    # Controls bar: Search + Filter + Sync + GitHub PRs
+    qcol, fcol, scol, lcol = st.columns([2.2, 1.4, 1.8, 1.4], vertical_alignment="bottom")
+    search_query = qcol.text_input(
+        "Search Incidents",
+        placeholder="Run ID, PR #, or error keyword...",
+        key="demo_search",
+    ).strip().lower()
+    status_filter = fcol.selectbox("Status", ["All", "Active", "RESOLVED", "ESCALATED"], key="demo_filter")
     if scol.button("🔄 Sync Latest Failure", type="primary", use_container_width=True):
         with st.spinner("Checking GitHub Actions…"):
             s_code, s_body = api_post(f"/api/v1/webhooks/github/sync?repository={DEMO_REPO}&branch=main")
@@ -806,12 +939,21 @@ def page_demo():
             st.rerun()
         else:
             st.info((s_body or {}).get("message", f"Sync response: {s_code}"))
-    lcol.link_button("📂 View Repo & PRs on GitHub", f"https://github.com/{DEMO_REPO}/pulls", use_container_width=True)
+    lcol.link_button("📂 GitHub PRs", f"https://github.com/{DEMO_REPO}/pulls", use_container_width=True)
 
-    # Single full-width chronological Run Duration Altair chart
-    if analytics and analytics.get("recent_runs"):
-        with st.expander("📊 Remediation Speed & MTTR (Chronological)", expanded=True):
-            _render_duration_chart(analytics["recent_runs"], analytics.get("avg_resolution_seconds"))
+    # Hands-free Auto-Watch toggle
+    auto_on = st.toggle(
+        "🟢 Auto-Watch Webhooks (auto-opens new failures every 5s)",
+        value=st.session_state.auto_watch,
+        key="auto_watch_toggle",
+    )
+    if auto_on != st.session_state.auto_watch:
+        st.session_state.auto_watch = auto_on
+        if auto_on:
+            st.session_state.auto_watch_known_ids = {i["id"] for i in incidents}
+        st.rerun()
+    if st.session_state.auto_watch and hasattr(st, "fragment"):
+        _auto_watch_probe()
 
     # Auto-open an active incident if none explicitly selected
     if not st.session_state.demo_tracked_id:
@@ -819,8 +961,15 @@ def page_demo():
         if active_list:
             st.session_state.demo_tracked_id = active_list[0]["id"]
 
+    # Auto-collapse chart while inspecting an incident so the tracker opens above the fold
+    if analytics and analytics.get("recent_runs"):
+        with st.expander(
+            "📊 Remediation Speed & MTTR (Chronological)",
+            expanded=not bool(st.session_state.demo_tracked_id),
+        ):
+            _render_duration_chart(analytics["recent_runs"], analytics.get("avg_resolution_seconds"))
+
     if st.session_state.demo_tracked_id:
-        st.divider()
         render_live_tracker(st.session_state.demo_tracked_id, session_key="demo_tracked_id")
 
     st.divider()
@@ -830,34 +979,62 @@ def page_demo():
         filtered = [i for i in filtered if i.get("status") not in ("RESOLVED", "ESCALATED")]
     elif status_filter != "All":
         filtered = [i for i in filtered if i.get("status") == status_filter]
+    if search_query:
+        def _matches(inc_item: dict) -> bool:
+            m = run_meta.get(inc_item["id"], {})
+            haystack = " ".join([
+                str(inc_item.get("pipeline_id", "")),
+                str(inc_item.get("branch", "")),
+                str(m.get("pr_url", "")),
+                str(m.get("root_cause", "")),
+            ]).lower()
+            return search_query in haystack
+        filtered = [i for i in filtered if _matches(i)]
 
     if not filtered:
-        st.info("No matching incidents yet. Trigger a CI failure on the demo repo or click **Sync Latest Failure**.")
-        return
+        st.info("No matching incidents. Adjust your search/filter or click **Sync Latest Failure**.")
+    else:
+        for inc in filtered[:12]:
+            meta = run_meta.get(inc["id"], {})
+            dur_str = _format_duration(meta.get("duration_seconds")) if meta.get("duration_seconds") else "—"
+            pr_url = meta.get("pr_url")
+            pr_lbl = _extract_pr_number(pr_url)
+            rc_preview = (meta.get("root_cause") or "").strip()
 
-    for inc in filtered[:12]:
-        meta = run_meta.get(inc["id"], {})
-        dur_str = _format_duration(meta.get("duration_seconds")) if meta.get("duration_seconds") else "—"
-        pr_url = meta.get("pr_url")
-        pr_lbl = _extract_pr_number(pr_url)
-        rc_preview = (meta.get("root_cause") or "").strip()
+            with st.container(border=True):
+                r1, r2, r3, r4, r5, r6 = st.columns([2.9, 1.35, 1.0, 1.15, 1.85, 1.35], vertical_alignment="center")
+                r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
+                r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
+                r3.markdown(f'<span class="dur-pill">⏱️ {dur_str}</span>', unsafe_allow_html=True)
+                if pr_url and pr_lbl:
+                    r4.markdown(f'<a class="pr-link" href="{pr_url}" target="_blank">{pr_lbl} ↗</a>', unsafe_allow_html=True)
+                else:
+                    r4.caption("—")
+                r5.caption(_fmt_dt(inc.get("created_at", "")))
+                if r6.button("Inspect →", key=f"demo_trk_{inc['id']}", use_container_width=True):
+                    st.session_state.demo_tracked_id = inc["id"]
+                    st.rerun()
+                if rc_preview:
+                    short_rc = rc_preview if len(rc_preview) <= 135 else rc_preview[:132] + "…"
+                    st.caption(_escape_md_dunders(short_rc))
 
-        with st.container(border=True):
-            r1, r2, r3, r4, r5, r6 = st.columns([2.9, 1.35, 1.0, 1.15, 1.85, 1.35], vertical_alignment="center")
-            r1.markdown(f"**Run `{inc.get('pipeline_id', '—')}`** · `{inc.get('branch', 'main')}`")
-            r2.markdown(_status_badge(inc.get("status", "")), unsafe_allow_html=True)
-            r3.markdown(f'<span class="dur-pill">⏱️ {dur_str}</span>', unsafe_allow_html=True)
-            if pr_url and pr_lbl:
-                r4.markdown(f'<a class="pr-link" href="{pr_url}" target="_blank">{pr_lbl} ↗</a>', unsafe_allow_html=True)
-            else:
-                r4.caption("—")
-            r5.caption(_fmt_dt(inc.get("created_at", "")))
-            if r6.button("Inspect →", key=f"demo_trk_{inc['id']}", use_container_width=True):
-                st.session_state.demo_tracked_id = inc["id"]
-                st.rerun()
-            if rc_preview:
-                short_rc = rc_preview if len(rc_preview) <= 135 else rc_preview[:132] + "…"
-                st.caption(_escape_md_dunders(short_rc))
+    # Learned Failure Patterns memory viewer
+    p_code, p_body = api_get("/api/v1/incidents/learning/patterns", params={"limit": 20})
+    patterns = (p_body.get("patterns") or []) if (p_code == 200 and isinstance(p_body, dict)) else []
+    with st.expander(f"🧠 Learned Failure Patterns ({len(patterns)})", expanded=False):
+        if not patterns:
+            st.caption("Resolved failure signatures are stored here automatically to accelerate future recurring incidents.")
+        else:
+            df_pat = pd.DataFrame([
+                {
+                    "Signature": p.get("failure_signature", ""),
+                    "Root Cause": (p.get("root_cause") or "")[:90],
+                    "Occurrences": p.get("occurrences", 1),
+                    "Success Rate": f"{p.get('success_rate', 100):.0f}%",
+                }
+                for p in patterns
+            ])
+            st.dataframe(df_pat, use_container_width=True, hide_index=True)
 
 
 # ─────────────────────────────────────────────
@@ -1024,8 +1201,66 @@ def page_public():
 
 
 # ─────────────────────────────────────────────
-# Page 3: About & Architecture
+# Page 3: About, Architecture & Guardrail Sandbox
 # ─────────────────────────────────────────────
+def _render_guardrail_sandbox():
+    st.subheader("🛡️ Interactive Guardrail Sandbox")
+    st.caption("Test AutoFixOps's live policy & Python AST safety engine with zero API keys or tokens required.")
+
+    presets = [
+        ("🚫 Edit tests/", "UPDATE_FILE", "tests/test_app.py", "def test_total():\n    assert True\n"),
+        ("🚫 Broken Syntax", "UPDATE_FILE", "app/main.py", "if __name__ == '__main__':\n    print(calculate_total(100, 2;\n"),
+        ("🚫 Path Traversal", "UPDATE_FILE", "../.env", "SECRET_KEY=hacked\n"),
+        ("✅ Valid Fix", "UPDATE_FILE", "app/main.py", "def calculate_total(price, quantity):\n    return price * quantity\n"),
+    ]
+    pcols = st.columns(4)
+    for col, (lbl, act, fp, code_txt) in zip(pcols, presets):
+        if col.button(lbl, use_container_width=True, key=f"sb_pre_{lbl}"):
+            st.session_state.sb_action_input = act
+            st.session_state.sb_path_input = fp
+            st.session_state.sb_code_input = code_txt
+            st.session_state.sandbox_result = None
+            st.rerun()
+
+    with st.container(border=True):
+        sc1, sc2 = st.columns([1.4, 2.6])
+        action_val = sc1.selectbox(
+            "Action Type",
+            ["UPDATE_FILE", "DELETE_DATABASE", "RM_RF", "ADD_DEPENDENCY", "FIX_PYTEST_CONFIG"],
+            key="sb_action_input",
+        )
+        path_val = sc2.text_input("Target File Path", key="sb_path_input")
+        code_val = st.text_area(
+            "Proposed File Content",
+            height=115,
+            key="sb_code_input",
+        )
+        if st.button("🛡️ Run Guardrail Check", type="primary", key="sb_run_btn"):
+            r_code, r_body = api_post(
+                "/api/v1/incidents/guardrails/check",
+                data={"action_type": action_val, "file_path": path_val, "content": code_val},
+            )
+            if r_code == 200 and isinstance(r_body, dict):
+                st.session_state.sandbox_result = r_body
+            else:
+                st.error(f"Guardrail endpoint returned HTTP {r_code}: {(r_body or {}).get('detail', '')}")
+
+        res = st.session_state.sandbox_result
+        if res:
+            if res.get("allowed"):
+                st.success(f"✅ ALLOWED — {res.get('reason', '')}")
+            else:
+                st.error(f"🚫 BLOCKED ({res.get('blocked_by', 'POLICY')}) — {res.get('reason', '')}")
+
+            pills_html = []
+            for chk in res.get("checks") or []:
+                cls = "check-pass" if chk.get("passed") else "check-fail"
+                sym = "✓" if chk.get("passed") else "✕"
+                pills_html.append(f'<span class="check-pill {cls}">{sym} {chk.get("name")}</span>')
+            if pills_html:
+                st.markdown("".join(pills_html), unsafe_allow_html=True)
+
+
 def page_about():
     st.markdown('<div class="page-header">About AutoFixOps</div>', unsafe_allow_html=True)
     st.markdown(
@@ -1065,7 +1300,7 @@ def page_about():
             st.markdown("#### 🚀 Live Demo")
             st.markdown(
                 f"Continuously monitors `{DEMO_REPO}` via GitHub Webhooks with zero manual setup. "
-                "Displays live MTTR analytics, AI diagnosis, red/green PR diffs, clean CI logs, and post-mortem exports."
+                "Displays live MTTR analytics, auto-watch mode, red/green PR diffs, clean CI logs, and post-mortem exports."
             )
     with s2:
         with st.container(border=True, height=195):
@@ -1132,6 +1367,10 @@ def page_about():
         unsafe_allow_html=True,
     )
 
+    st.divider()
+    _render_guardrail_sandbox()
+
+    st.divider()
     st.subheader("9-Step Autonomous Remediation Pipeline (~60–90s)")
     cols = st.columns(3)
     for idx, (icon, name, desc, eta) in enumerate(PIPELINE_STEPS):

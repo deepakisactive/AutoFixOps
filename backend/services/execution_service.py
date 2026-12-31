@@ -22,6 +22,122 @@ BLOCKED_ACTIONS = {
 }
 
 class ExecutionService:
+    def validate_action_policy(
+        self,
+        action_type: str,
+        file_path: str | None = None,
+        content: str | None = None,
+    ) -> dict:
+        """Deterministically validate an action against policy, path, test-file, and Python AST guardrails."""
+        checks: list[dict] = []
+
+        if action_type in BLOCKED_ACTIONS:
+            checks.append({"name": "Policy Allowlist", "passed": False, "detail": f"Blocked action '{action_type}'"})
+            return {
+                "allowed": False,
+                "blocked_by": "BLOCKED_ACTION",
+                "reason": f"Action '{action_type}' is explicitly blocked by safety policy.",
+                "checks": checks,
+            }
+
+        if action_type not in SAFE_ACTIONS:
+            checks.append({"name": "Policy Allowlist", "passed": False, "detail": f"Unknown action '{action_type}'"})
+            return {
+                "allowed": False,
+                "blocked_by": "UNKNOWN_ACTION",
+                "reason": f"Action '{action_type}' is not in the allowed action set.",
+                "checks": checks,
+            }
+
+        checks.append({"name": "Policy Allowlist", "passed": True, "detail": f"'{action_type}' is allowed"})
+
+        if action_type != "UPDATE_FILE":
+            return {
+                "allowed": True,
+                "normalized_path": file_path,
+                "reason": f"Action '{action_type}' passed policy validation.",
+                "checks": checks,
+            }
+
+        raw_path = (file_path or "").strip().replace("\\", "/")
+        if not raw_path:
+            checks.append({"name": "Target Path", "passed": False, "detail": "Empty file path"})
+            return {
+                "allowed": False,
+                "blocked_by": "EMPTY_PATH",
+                "reason": "Target file path cannot be empty.",
+                "checks": checks,
+            }
+
+        if ".." in raw_path.split("/"):
+            checks.append({"name": "Path Traversal Guard", "passed": False, "detail": f"Unsafe path '{file_path}'"})
+            return {
+                "allowed": False,
+                "blocked_by": "PATH_TRAVERSAL",
+                "reason": f"Blocked unsafe path traversal in '{file_path}'.",
+                "checks": checks,
+            }
+
+        norm_path = raw_path
+        while norm_path.startswith("./"):
+            norm_path = norm_path[2:]
+        norm_path = norm_path.lstrip("/")
+        if not norm_path:
+            checks.append({"name": "Path Traversal Guard", "passed": False, "detail": "Path resolves empty"})
+            return {
+                "allowed": False,
+                "blocked_by": "EMPTY_PATH",
+                "reason": f"Target file path '{file_path}' is empty after normalization.",
+                "checks": checks,
+            }
+        checks.append({"name": "Path Traversal Guard", "passed": True, "detail": f"Normalized to '{norm_path}'"})
+
+        low_path = norm_path.lower()
+        if (
+            low_path.startswith("tests/")
+            or low_path.startswith("test_")
+            or "/test_" in low_path
+            or low_path.endswith("_test.py")
+        ):
+            checks.append({"name": "Test-File Protection", "passed": False, "detail": f"Blocked edit to '{norm_path}'"})
+            return {
+                "allowed": False,
+                "blocked_by": "TEST_FILE_PROTECTION",
+                "normalized_path": norm_path,
+                "reason": f"Blocked modification to test file '{norm_path}' to prevent test-masking.",
+                "checks": checks,
+            }
+        checks.append({"name": "Test-File Protection", "passed": True, "detail": "Source/config file (not a test)"})
+
+        if low_path.endswith(".py"):
+            try:
+                ast.parse(content or "", filename=norm_path)
+            except SyntaxError as se:
+                checks.append({
+                    "name": "Python AST Syntax",
+                    "passed": False,
+                    "detail": f"Line {se.lineno}: {se.msg}",
+                })
+                return {
+                    "allowed": False,
+                    "blocked_by": "AST_SYNTAX_ERROR",
+                    "normalized_path": norm_path,
+                    "line": se.lineno,
+                    "offset": se.offset,
+                    "reason": f"Python syntax error on line {se.lineno}: {se.msg}",
+                    "checks": checks,
+                }
+            checks.append({"name": "Python AST Syntax", "passed": True, "detail": "Valid Python AST"})
+        else:
+            checks.append({"name": "Python AST Syntax", "passed": True, "detail": "Non-Python file (skipped)"})
+
+        return {
+            "allowed": True,
+            "normalized_path": norm_path,
+            "reason": "All policy and Python AST syntax checks passed.",
+            "checks": checks,
+        }
+
     def execute_action(self, action_type: str, payload: dict) -> bool:
         if action_type in BLOCKED_ACTIONS:
             logger.error(f"Policy Violation: Attempted to execute blocked action {action_type}")
@@ -197,35 +313,12 @@ class ExecutionService:
             logger.warning("UPDATE_FILE: no file_path specified in payload")
             return False
 
-        # Normalize path & enforce policy guardrails (no traversal, no test-masking edits)
-        raw_path = file_path.strip().replace("\\", "/")
-        if not raw_path or ".." in raw_path.split("/"):
-            logger.warning("UPDATE_FILE: blocked unsafe path traversal '%s'", file_path)
+        # Validate path, test-file protection, and Python AST syntax via shared guardrail checker
+        verdict = self.validate_action_policy("UPDATE_FILE", file_path=file_path, content=content)
+        if not verdict["allowed"]:
+            logger.warning("UPDATE_FILE: %s (%s)", verdict["reason"], verdict.get("blocked_by"))
             return False
-        norm_path = raw_path
-        while norm_path.startswith("./"):
-            norm_path = norm_path[2:]
-        norm_path = norm_path.lstrip("/")
-        if not norm_path:
-            logger.warning("UPDATE_FILE: empty path after normalization '%s'", file_path)
-            return False
-        low_path = norm_path.lower()
-        if (
-            low_path.startswith("tests/")
-            or low_path.startswith("test_")
-            or "/test_" in low_path
-            or low_path.endswith("_test.py")
-        ):
-            logger.warning("UPDATE_FILE: blocked modification to test file '%s' to prevent test-masking", norm_path)
-            return False
-
-        # Validate Python syntax via AST before touching the repository
-        if low_path.endswith(".py"):
-            try:
-                ast.parse(content, filename=norm_path)
-            except SyntaxError as se:
-                logger.error("UPDATE_FILE: AST syntax validation failed for '%s': %s", norm_path, se)
-                return False
+        norm_path = verdict["normalized_path"]
 
         commit_message = payload.get("commit_message") or payload.get("message", f"[AutoFixOps] Update {norm_path}")
         from backend.services.github import github_service

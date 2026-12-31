@@ -198,3 +198,58 @@ class TestOptionBEndpoints:
             res = await validate_node(state)
         assert res["validation_result"].is_resolved is False
         assert "No new commits" in res["validation_result"].details
+
+    @pytest.mark.asyncio
+    async def test_guardrail_sandbox_endpoint_all_cases(self, client):
+        # 1. Valid Python update
+        ok = client.post(
+            "/api/v1/incidents/guardrails/check",
+            json={"action_type": "UPDATE_FILE", "file_path": "app/main.py", "content": "x = 1 + 2\n"},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["allowed"] is True
+
+        # 2. Test-file protection
+        tst = client.post(
+            "/api/v1/incidents/guardrails/check",
+            json={"action_type": "UPDATE_FILE", "file_path": "tests/test_app.py", "content": "assert True\n"},
+        )
+        assert tst.status_code == 200
+        assert tst.json()["allowed"] is False
+        assert tst.json()["blocked_by"] == "TEST_FILE_PROTECTION"
+
+        # 3. Broken Python AST syntax
+        ast_bad = client.post(
+            "/api/v1/incidents/guardrails/check",
+            json={"action_type": "UPDATE_FILE", "file_path": "app/main.py", "content": "print(1;\n"},
+        )
+        assert ast_bad.status_code == 200
+        assert ast_bad.json()["allowed"] is False
+        assert ast_bad.json()["blocked_by"] == "AST_SYNTAX_ERROR"
+        assert ast_bad.json()["line"] == 1
+
+        # 4. Path traversal
+        trav = client.post(
+            "/api/v1/incidents/guardrails/check",
+            json={"action_type": "UPDATE_FILE", "file_path": "../.env", "content": "KEY=1\n"},
+        )
+        assert trav.status_code == 200
+        assert trav.json()["allowed"] is False
+        assert trav.json()["blocked_by"] == "PATH_TRAVERSAL"
+
+        # 5. Blocked action
+        blk = client.post(
+            "/api/v1/incidents/guardrails/check",
+            json={"action_type": "DELETE_DATABASE", "file_path": "", "content": ""},
+        )
+        assert blk.status_code == 200
+        assert blk.json()["allowed"] is False
+        assert blk.json()["blocked_by"] == "BLOCKED_ACTION"
+
+    @pytest.mark.asyncio
+    async def test_learning_patterns_endpoint(self, client):
+        resp = client.get("/api/v1/incidents/learning/patterns")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "count" in data
+        assert isinstance(data["patterns"], list)

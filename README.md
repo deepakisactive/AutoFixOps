@@ -6,8 +6,7 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async%20API-009688?logo=fastapi&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/LangGraph-9--Stage%20Workflow-1C3C3C)
 ![Gemini](https://img.shields.io/badge/Google%20Gemini-gemini--3.5--flash--lite-4285F4?logo=google&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-Web%20Console-FF4B4B?logo=streamlit&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-green)
+![Streamlit](https://img.shields.io/badge/Streamlit-Web%20Console-2563EB?logo=streamlit&logoColor=white)
 
 🌐 **Live Web Console:** http://52.91.177.18/  
 📘 **Interactive API Docs:** http://52.91.177.18/docs  
@@ -73,13 +72,13 @@ graph TD
   - Flicker-free **`@st.fragment` 9-Step Live Tracker** showing accurate **Complete / Failed / Skipped** stages, duration pill, direct **Open PR** link, and **Retry** control on active or escalated incidents.
   - **AI Diagnosis & Patch** tab featuring escaped Python identifiers (`__name__`, `__main__`), GitHub-style **red/green unified diffs**, collapsible full-file preview, and 4 post-fix CI verification metrics.
   - **Raw CI Logs** tab with extracted **Key Error Lines Detected**, ANSI cleanup, and a **Show raw GitHub timestamps** toggle.
-  - Rich incident history cards (duration pill, direct PR link, and 1-line root-cause preview) and **1-click Markdown Post-Mortem Export** (`📄 Report`).
+  - Rich incident history cards (duration pill, direct PR link, and 1-line root-cause preview), live **Search**, **Auto-Watch Webhooks** mode, **Learned Failure Patterns** memory viewer, and **1-click Markdown Post-Mortem Export** (`📄 Report`).
 - **🔧 Run on Your Repo:** Multi-tenant onboarding for any developer or team:
   - Bring your own **GitHub Fine-Grained Personal Access Token** (`Actions: Read`, `Contents: Read & Write`, `Pull requests: Read & Write`, `Metadata: Read`) and **Google Gemini API Key**.
   - Built-in **Test Keys & Permissions** pre-check validates GitHub push access and the Gemini API key before saving.
   - One-click copyable **Webhook URL** and **Secret**, plus 2-click **Confirm Remove** disconnect protection.
   - Completely isolated from the host repository and host Gemini API key.
-- **📖 About:** Interactive architecture overview with a theme-aware **LangGraph Autonomous Workflow** diagram, 9-step pipeline breakdown, and safety/security guarantees.
+- **📖 About:** Interactive architecture overview with a theme-aware **LangGraph Autonomous Workflow** diagram, live **Guardrail Sandbox** (test AST syntax, path-traversal, and `tests/` protection with zero API keys), 9-step pipeline breakdown, and safety/security guarantees.
 
 ### Safety, Security & Supported Actions
 - **Fernet Encryption at Rest (`enc:v1:`):** Per-repo GitHub tokens, Gemini API keys, and webhook secrets are encrypted before being stored in PostgreSQL and masked in API responses.
@@ -130,7 +129,3 @@ AutoFixOps/
 ```
 
 ---
-
-## License
-
-MIT — see [`LICENSE`](LICENSE).
